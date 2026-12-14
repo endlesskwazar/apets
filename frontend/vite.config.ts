@@ -17,7 +17,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     strictPort: true,
-    // The browser only ever talks to :5173; Vite forwards /api to Granian.
+    // The browser only ever talks to :5173; Vite forwards /api to the Go backend.
     proxy: {
       '/api': {
         target: process.env.VITE_API_PROXY ?? 'http://127.0.0.1:8000',

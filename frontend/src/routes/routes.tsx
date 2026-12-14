@@ -35,6 +35,21 @@ const formatContext = (value: number) =>
       ? `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
       : `${Math.round(value / 1000)}K`
 
+const CONTEXT_RE = /^(\d+(?:\.\d+)?)\s*([km])?$/i
+
+// parseContext accepts "7k", "131K", "1m", "8192" or blank. Blank is 0 and
+// invalid text is NaN, so the form can refuse to save it.
+function parseContext(value: string): number {
+  const text = value.trim().replace(/[_,]/g, '')
+  if (text === '') return 0
+  const match = CONTEXT_RE.exec(text)
+  if (!match) return Number.NaN
+  const unit = match[2]?.toLowerCase()
+  const scale = unit === 'm' ? 1_000_000 : unit === 'k' ? 1_000 : 1
+
+  return Math.round(Number(match[1]) * scale)
+}
+
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/
 
 function RouteModal({
@@ -64,6 +79,7 @@ function RouteModal({
   const [strategy, setStrategy] = useState<RouteStrategy>('failover')
   const [requiredCapabilities, setRequiredCapabilities] = useState<string[]>([])
   const [minContext, setMinContext] = useState('0')
+  const [targetContexts, setTargetContexts] = useState<Record<string, string>>({})
   const [cooldown, setCooldown] = useState('60')
   const [candidate, setCandidate] = useState('')
   const [saving, setSaving] = useState(false)
@@ -79,6 +95,14 @@ function RouteModal({
       setStrategy(editing.strategy)
       setRequiredCapabilities(editing.rules.requireCapabilities)
       setMinContext(String(editing.rules.minContext))
+      setTargetContexts(
+        Object.fromEntries(
+          Object.entries(editing.rules.targetContext ?? {}).map(([id, value]) => [
+            id,
+            String(value),
+          ]),
+        ),
+      )
       setCooldown(String(editing.cooldownSeconds))
       return
     }
@@ -88,6 +112,7 @@ function RouteModal({
     setStrategy('failover')
     setRequiredCapabilities([])
     setMinContext('0')
+    setTargetContexts({})
     setCooldown('60')
     // Reset only when the dialog opens, not on every store refresh.
   }, [open, editing?.id])
@@ -113,11 +138,40 @@ function RouteModal({
     return model ? !exposedHere(model.id, model.providerId) : false
   })
 
+  const minContextValue = parseContext(minContext)
+  const effectiveWindow = (modelId: string) => {
+    const model = modelById.get(modelId)
+    if (!model) return 0
+    const cap = parseContext(targetContexts[modelId] ?? '')
+    if (!(cap > 0)) return model.context
+    if (model.context <= 0) return cap
+    return Math.min(model.context, cap)
+  }
+  // Mirrors the proxy's static filters: a target that fails them never serves,
+  // so its cap and context must not shape the route's advertised metadata.
+  const excludedByRules = (modelId: string) => {
+    const model = modelById.get(modelId)
+    if (!model) return false
+    if (requiredCapabilities.some((capability) => !model.capabilities.includes(capability))) {
+      return true
+    }
+    return minContextValue > 0 && effectiveWindow(modelId) < minContextValue
+  }
+
   const trimmed = name.trim()
   const duplicate = routes.some(
     (item) => item.name === trimmed && item.workspaceId === workspaceId && item.id !== editing?.id,
   )
-  const valid = NAME_RE.test(trimmed) && targets.length > 0 && !duplicate
+  const targetLimitInvalid = targets.some((modelId) =>
+    Number.isNaN(parseContext(targetContexts[modelId] ?? '')),
+  )
+  const minContextInvalid = Number.isNaN(parseContext(minContext))
+  const valid =
+    NAME_RE.test(trimmed) &&
+    targets.length > 0 &&
+    !duplicate &&
+    !targetLimitInvalid &&
+    !minContextInvalid
 
   function addTarget(modelId: string) {
     if (!modelId || targets.includes(modelId)) return
@@ -147,13 +201,21 @@ function RouteModal({
     event.preventDefault()
     if (!valid) return
     setSaving(true)
+    const targetContext: Record<string, number> = {}
+    for (const modelId of targets) {
+      const value = parseContext(targetContexts[modelId] ?? '')
+      if (value > 0) {
+        targetContext[modelId] = value
+      }
+    }
     const patch = {
       name: trimmed,
       targets,
       strategy,
       rules: {
         requireCapabilities: requiredCapabilities,
-        minContext: Number(minContext) || 0,
+        minContext: parseContext(minContext),
+        targetContext,
       },
       cooldownSeconds: Number(cooldown) || 0,
     }
@@ -240,6 +302,25 @@ function RouteModal({
                     {model && !exposedHere(model.id, model.providerId) ? (
                       <span className="route-note">route-only</span>
                     ) : null}
+                    {excludedByRules(modelId) ? (
+                      <span className="route-note is-warning">excluded by rules</span>
+                    ) : null}
+                    <span className="target-limit">
+                      <input
+                        className="input mono"
+                        inputMode="numeric"
+                        value={targetContexts[modelId] ?? ''}
+                        placeholder={model && model.context > 0 ? formatContext(model.context) : 'auto'}
+                        title="Context limit for this route (prompt + tools + reserved output); blank uses the model's catalog window"
+                        aria-label={`Context cap for ${model?.name ?? modelId}`}
+                        onChange={(event) =>
+                          setTargetContexts((current) => ({
+                            ...current,
+                            [modelId]: event.target.value,
+                          }))
+                        }
+                      />
+                    </span>
                     <span className="target-actions">
                       <button
                         type="button"
@@ -263,9 +344,14 @@ function RouteModal({
                         type="button"
                         className="icon-btn is-danger"
                         aria-label="Remove target"
-                        onClick={() =>
+                        onClick={() => {
                           setTargets((current) => current.filter((id) => id !== modelId))
-                        }
+                          setTargetContexts((current) => {
+                            const next = { ...current }
+                            delete next[modelId]
+                            return next
+                          })
+                        }}
                       >
                         <TrashIcon size={13} />
                       </button>
@@ -305,6 +391,16 @@ function RouteModal({
               Add target
             </button>
           </div>
+          {targetLimitInvalid ? (
+            <span className="field-hint is-danger">
+              Context limits accept a number or a k/m suffix, e.g. 7k or 1m.
+            </span>
+          ) : (
+            <span className="field-hint">
+              Context limit covers prompt, tools and reserved output; blank uses the model&apos;s
+              window.
+            </span>
+          )}
           {hasRouteOnlyTargets ? (
             <span className="field-hint">
               Targets marked route-only are not enabled in this workspace, so clients cannot
@@ -353,7 +449,7 @@ function RouteModal({
         </div>
 
         <div className="field-row">
-          <Field label="Minimum context" hint="0 = no minimum">
+          <Field label="Minimum context" hint="0 = no minimum · k/m allowed">
             <input
               className="input mono"
               inputMode="numeric"
@@ -489,7 +585,10 @@ function SmartRouting() {
           {visible.map((route) => {
             const workspace = workspaceById.get(route.workspaceId)
             const rules = route.rules
-            const hasRules = rules.requireCapabilities.length > 0 || rules.minContext > 0
+            const hasRules =
+              rules.requireCapabilities.length > 0 ||
+              rules.minContext > 0 ||
+              Object.keys(rules.targetContext ?? {}).length > 0
             return (
               <div className={`route-row${route.enabled ? '' : ' is-disabled'}`} key={route.id}>
                 <div className="route-head">
@@ -547,6 +646,11 @@ function SmartRouting() {
                             style={{ background: provider?.color ?? colors.providerFallback }}
                           />
                           <span className="route-step-name">{model?.name ?? modelId}</span>
+                          {rules.targetContext?.[modelId] > 0 ? (
+                            <span className="route-note">
+                              ≤ {formatContext(rules.targetContext[modelId])}
+                            </span>
+                          ) : null}
                           {model && !exposedHere ? (
                             <span className="route-note">route-only</span>
                           ) : null}

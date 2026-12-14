@@ -89,26 +89,61 @@ export function piModelsForWorkspace(
 const round = (value: number): number => Math.round(value * 1e6) / 1e6
 
 /**
+ * The window a target actually serves on this route: the smaller known value of
+ * its catalog context and the route's cap. A cap never raises the catalog one.
+ */
+function effectiveContext(model: Model, route: SmartRoute): number {
+  const cap = route.rules.targetContext?.[model.id] ?? 0
+  if (cap <= 0) return model.context
+  if (model.context <= 0) return cap
+
+  return Math.min(model.context, cap)
+}
+
+/**
+ * The targets the proxy can actually pick: the route's capability and minimum
+ * context rules are static filters, so a target that fails them never serves.
+ */
+function eligibleTargets(route: SmartRoute, targets: Model[]): Model[] {
+  const required = route.rules.requireCapabilities ?? []
+  const minContext = route.rules.minContext ?? 0
+
+  return targets.filter((target) => {
+    if (required.some((capability) => !target.capabilities.includes(capability))) {
+      return false
+    }
+    if (minContext > 0 && effectiveContext(target, route) < minContext) {
+      return false
+    }
+
+    return true
+  })
+}
+
+/**
  * A smart route is a model name the gateway resolves itself, so Pi lists it
- * like any other model. Its metadata is the intersection of its targets: a
- * request may land on *any* target, so the route only claims what every target
- * supports (reasoning, vision, context window). Cost is the most expensive
+ * like any other model. Capabilities are the intersection of the *eligible*
+ * targets: a request may land on any of them, so the route only claims what
+ * every one supports (reasoning, vision). Context is the largest eligible
+ * window instead, because pre-flight fit skips targets that are too small and
+ * escalates to one that is large enough. Cost is the most expensive eligible
  * target, so Pi's local spend estimate never understates a call. Routes with no
- * resolvable target are dropped — the proxy cannot serve them.
+ * eligible target are dropped — the proxy cannot serve them.
  */
 export function piRouteModel(
   route: SmartRoute,
   models: Model[],
 ): PiModel | null {
-  const targets = route.targets
+  const resolved = route.targets
     .map((id) => models.find((model) => model.id === id))
     .filter((model): model is Model => model !== undefined)
+  const targets = eligibleTargets(route, resolved)
   if (targets.length === 0) return null
 
   const supports = (capability: string): boolean =>
     targets.every((target) => target.capabilities.includes(capability))
   const contexts = targets
-    .map((target) => target.context)
+    .map((target) => effectiveContext(target, route))
     .filter((context) => context > 0)
   const cost = targets.reduce(
     (acc, target) => ({
@@ -125,7 +160,7 @@ export function piRouteModel(
     name: route.name,
     ...(supports('reasoning') ? { reasoning: true } : {}),
     input: supports('vision') ? ['text', 'image'] : ['text'],
-    ...(contexts.length > 0 ? { contextWindow: Math.min(...contexts) } : {}),
+    ...(contexts.length > 0 ? { contextWindow: Math.max(...contexts) } : {}),
     cost: {
       input: round(cost.input),
       output: round(cost.output),
@@ -245,7 +280,7 @@ export function piConfigText(
 /**
  * Best guess at the gateway origin. Pi runs on the user's machine, so the
  * browser's origin is only right when the gateway is served from it; the Vite
- * dev server on :5173 proxies /api to Granian on :8000.
+ * dev server on :5173 proxies /api to the Go backend on :8000.
  */
 export function defaultGatewayUrl(): string {
   const configured = (import.meta.env.VITE_GATEWAY_URL as string | undefined)?.trim()

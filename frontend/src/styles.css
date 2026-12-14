@@ -1734,6 +1734,10 @@ a.entity-link:hover .entity-sub {
   font-size: 10px;
 }
 
+.route-note.is-warning {
+  color: var(--danger-text);
+}
+
 .route-rules {
   display: flex;
   flex-wrap: wrap;
@@ -1789,6 +1793,18 @@ a.entity-link:hover .entity-sub {
   flex: none;
   color: var(--text-muted);
   font-size: 10.5px;
+}
+
+.target-limit {
+  flex: none;
+  width: 76px;
+}
+
+.target-limit .input {
+  width: 100%;
+  padding: 3px 6px;
+  font-size: 11px;
+  text-align: right;
 }
 
 .target-actions {
@@ -2701,6 +2717,10 @@ select.input option {
 .field-hint {
   font-size: 10.5px;
   color: var(--text-muted);
+}
+
+.field-hint.is-danger {
+  color: var(--danger-text);
 }
 
 .switch-row {

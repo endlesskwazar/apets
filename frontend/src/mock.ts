@@ -1,5 +1,5 @@
 // Wire types shared with the backend. Field names match the JSON produced by
-// backend/app/serializers.py, so API responses drop straight into the store.
+// backend/serializers, so API responses drop straight into the store.
 
 export type Health = 'healthy' | 'degraded' | 'down'
 
@@ -53,6 +53,8 @@ export type RouteStrategy = 'failover' | 'round_robin'
 export type RouteRules = {
   requireCapabilities: string[]
   minContext: number
+  /** Per-target context caps keyed by model id; missing or 0 uses the catalog window. */
+  targetContext: Record<string, number>
 }
 
 /** A named chain of models, resolved per workspace by the proxy. */

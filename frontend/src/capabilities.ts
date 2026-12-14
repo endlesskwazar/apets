@@ -1,4 +1,4 @@
-/** Mirrors `backend/app/capabilities.py`: one vocabulary, ordered for display. */
+/** Mirrors `backend/capabilities`: one vocabulary, ordered for display. */
 export const CAPABILITIES = [
   'chat',
   'tools',

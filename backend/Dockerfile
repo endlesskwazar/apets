@@ -1,19 +1,49 @@
-# Dev image: dependencies baked in, source bind-mounted by compose.
-# For production, drop --reload, add --workers, and COPY the source instead.
-FROM python:3.12-slim
+# Build the production binary.
+FROM docker.io/library/golang:1.27-alpine AS build
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /src
+ENV CGO_ENABLED=0
 
-WORKDIR /app
-
-COPY requirements.txt ./
-RUN pip install -r requirements.txt
+COPY go.mod go.sum ./
+RUN go mod download
 
 COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/apets .
+
+# Development: compose bind-mounts the source here and air rebuilds on change.
+FROM docker.io/library/golang:1.27-alpine AS dev
+
+WORKDIR /app
+ENV CGO_ENABLED=0
+
+RUN go install github.com/air-verse/air@v1.67.6
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+COPY dev-entrypoint.sh /usr/local/bin/dev-entrypoint.sh
+RUN chmod +x /usr/local/bin/dev-entrypoint.sh
 
 EXPOSE 8000
 
-CMD ["granian", "--interface", "asgi", "--host", "0.0.0.0", "--port", "8000", "app.main:app"]
+ENTRYPOINT ["/usr/local/bin/dev-entrypoint.sh"]
+CMD ["air", "-c", ".air.toml"]
+
+# Production runtime.
+FROM docker.io/library/alpine:3.22 AS runtime
+
+RUN adduser -D -u 10001 apets \
+    && mkdir -p /app/storage \
+    && chown -R apets:apets /app
+
+WORKDIR /app
+
+COPY --from=build /out/apets ./apets
+COPY entrypoint.sh ./entrypoint.sh
+RUN chmod +x ./entrypoint.sh && chown apets:apets ./apets ./entrypoint.sh
+
+USER apets
+EXPOSE 8000
+
+ENTRYPOINT ["/app/entrypoint.sh"]

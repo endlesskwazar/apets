@@ -38,57 +38,48 @@ services:
     container_name: apets-backend
     build:
       context: ./backend
+      # The dev stage installs air and runs the bind-mounted source.
+      target: dev
     working_dir: /app
-    # Granian in reload mode: one worker, restarted on file changes.
-    command:
-      - granian
-      - --interface
-      - asgi
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --http
-      - auto
-      - --reload
-      - --reload-paths
-      - /app/app
-      - app.main:app
     environment:
-      PYTHONUNBUFFERED: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
-      # Providers (and their API keys) are created through the API and stored
-      # in the database — there are no provider keys in the environment.
-      # Run `alembic upgrade head` on startup. Set 0 in production and run
-      # migrations as a separate step.
-      APETS_AUTO_MIGRATE: ${APETS_AUTO_MIGRATE:-1}
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://localhost:8000
+      # A development key; set APP_KEY in .env for anything shared.
+      APP_KEY: ${APP_KEY:-base64:O2ZCKP46mo5bMiNBVxPVXkxyQgFqeP0Axwc4nrb/HdM=}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8000"
+      # The dev entrypoint runs `go run . migrate --force` before starting air.
       # Service name as host: containers share the compose network.
-      DATABASE_URL: postgresql://${POSTGRES_USER:-apets}:${POSTGRES_PASSWORD:-apets}@postgres:5432/${POSTGRES_DB:-apets}
+      DATABASE_URL: postgres://${POSTGRES_USER:-apets}:${POSTGRES_PASSWORD:-apets}@postgres:5432/${POSTGRES_DB:-apets}
+      # The API is stateless; these keep the framework from needing extra tables.
+      SESSION_DRIVER: memory
+      CACHE_STORE: memory
+      QUEUE_CONNECTION: sync
+    volumes:
+      # Bind-mounted source: air rebuilds and restarts on Go changes.
+      - ./backend:/app:Z
+      # Named caches keep rebuilds fast and survive recreates.
+      - go_mod_cache:/go/pkg/mod
+      - go_build_cache:/root/.cache/go-build
     depends_on:
-      # Start order only; the app retries until postgres accepts connections.
+      # Start order only; the entrypoint retries until postgres accepts connections.
       - postgres
     ports:
       # 127.0.0.1: bind the published port to loopback only, not 0.0.0.0.
       - "127.0.0.1:8000:8000"
-    volumes:
-      # Source bind-mount only. Dependencies live in site-packages, so they
-      # are not shadowed and edits reload without rebuilding the image.
-      - ./backend:/app:Z
     healthcheck:
       test:
         - CMD
-        - python
-        - -c
-        - |
-          import sys, urllib.request
-          try:
-              sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2).status == 200 else 1)
-          except Exception:
-              sys.exit(1)
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://localhost:8000/api/health
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 15s
+      start_period: 20s
 
   frontend:
     container_name: apets-frontend
@@ -110,3 +101,5 @@ services:
 
 volumes:
   pgdata:
+  go_mod_cache:
+  go_build_cache:

@@ -1,0 +1,293 @@
+package feature_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"go.laravel.com/laraveltest"
+
+	"app/tests"
+)
+
+const completionJSON = `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`
+
+type stubUpstream struct {
+	server *httptest.Server
+	calls  atomic.Int64
+}
+
+type routeRulesBody struct {
+	Rules struct {
+		TargetContext map[string]int64 `json:"targetContext"`
+	} `json:"rules"`
+}
+
+type modelContextBody struct {
+	Context int64 `json:"context"`
+}
+
+// newStubUpstream serves a provider whose first argument is the 1-based call
+// number, so a test can fail one request and serve the next.
+func newStubUpstream(t *testing.T, respond func(call int64, w http.ResponseWriter)) *stubUpstream {
+	t.Helper()
+
+	stub := &stubUpstream{}
+	stub.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(stub.calls.Add(1), w)
+	}))
+	t.Cleanup(stub.server.Close)
+
+	return stub
+}
+
+func writeJSON(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, body)
+}
+
+func createStubProvider(t *testing.T, client *laraveltest.Client, name, baseURL string) string {
+	t.Helper()
+
+	return client.PostJSON("/api/providers", map[string]any{
+		"name":         name,
+		"baseUrl":      baseURL,
+		"apiKey":       "sk-test",
+		"workspaceIds": []string{"default"},
+	}).AssertCreated().JSON[providerBody]().ID
+}
+
+func createRoutedModel(t *testing.T, client *laraveltest.Client, providerID, id string, context int64) {
+	t.Helper()
+
+	client.PostJSON("/api/models", map[string]any{
+		"id":           id,
+		"name":         id,
+		"providerId":   providerID,
+		"context":      context,
+		"workspaceIds": []string{"default"},
+	}).AssertCreated()
+}
+
+func createTestRoute(t *testing.T, client *laraveltest.Client, name string, targets ...string) string {
+	t.Helper()
+
+	return createTestRouteWithRules(t, client, name, nil, targets...)
+}
+
+func createTestRouteWithRules(t *testing.T, client *laraveltest.Client, name string, rules map[string]any, targets ...string) string {
+	t.Helper()
+
+	body := map[string]any{
+		"name":            name,
+		"workspaceId":     "default",
+		"targets":         targets,
+		"cooldownSeconds": 60,
+	}
+	if rules != nil {
+		body["rules"] = rules
+	}
+
+	return client.PostJSON("/api/routes", body).AssertCreated().JSON[routeBody]().ID
+}
+
+func chatRequest(route string) map[string]any {
+	return map[string]any{
+		"model":    route,
+		"messages": []map[string]any{{"role": "user", "content": "hi"}},
+	}
+}
+
+func TestRouteReturnsLocalBadRequestWhenNoTargetFits(t *testing.T) {
+	client := tests.New(t)
+
+	stub := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	providerID := createStubProvider(t, client, "Tiny Provider", stub.server.URL+"/v1")
+	createRoutedModel(t, client, providerID, "tiny-model", 100)
+	createTestRoute(t, client, "tiny-route", "tiny-model")
+
+	response := client.PostJSON("/v1/chat/completions", map[string]any{
+		"model":    "tiny-route",
+		"messages": []map[string]any{{"role": "user", "content": strings.Repeat("hello world ", 500)}},
+	}).AssertBadRequest()
+
+	if got := stub.calls.Load(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+	if !strings.Contains(response.Body, "tiny-route") || !strings.Contains(response.Body, "100") {
+		t.Fatalf("exhaustion body does not name the route and limit: %s", response.Body)
+	}
+}
+
+func TestContextOverflowDoesNotCoolDownTheTarget(t *testing.T) {
+	client := tests.New(t)
+
+	first := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		if call == 1 {
+			writeJSON(w, http.StatusBadRequest,
+				`{"error":{"message":"This model's maximum context length is exceeded.","code":"context_length_exceeded"}}`)
+			return
+		}
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	second := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	firstProvider := createStubProvider(t, client, "First Provider", first.server.URL+"/v1")
+	secondProvider := createStubProvider(t, client, "Second Provider", second.server.URL+"/v1")
+	createRoutedModel(t, client, firstProvider, "first-model", 100000)
+	createRoutedModel(t, client, secondProvider, "second-model", 100000)
+	createTestRoute(t, client, "overflow-route", "first-model", "second-model")
+
+	client.PostJSON("/v1/chat/completions", chatRequest("overflow-route")).AssertOK()
+	client.PostJSON("/v1/chat/completions", chatRequest("overflow-route")).AssertOK()
+
+	if got := first.calls.Load(); got != 2 {
+		t.Fatalf("first target calls = %d, want 2 (overflow must not cool it down)", got)
+	}
+	if got := second.calls.Load(); got != 1 {
+		t.Fatalf("second target calls = %d, want 1", got)
+	}
+}
+
+func TestUpstreamContextOverflowAdvancesTheChain(t *testing.T) {
+	client := tests.New(t)
+
+	small := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusBadRequest,
+			`{"error":{"message":"prompt is too long: 12000 tokens > 8192 maximum","type":"invalid_request_error"}}`)
+	})
+	large := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	smallProvider := createStubProvider(t, client, "Small Provider", small.server.URL+"/v1")
+	largeProvider := createStubProvider(t, client, "Large Provider", large.server.URL+"/v1")
+	createRoutedModel(t, client, smallProvider, "small-model", 100000)
+	createRoutedModel(t, client, largeProvider, "large-model", 100000)
+	createTestRoute(t, client, "escalation-route", "small-model", "large-model")
+
+	response := client.PostJSON("/v1/chat/completions", chatRequest("escalation-route")).AssertOK()
+	if !strings.Contains(response.Body, `"ok"`) {
+		t.Fatalf("downstream response not served: %s", response.Body)
+	}
+	if got := small.calls.Load(); got != 1 {
+		t.Fatalf("first target calls = %d, want 1", got)
+	}
+	if got := large.calls.Load(); got != 1 {
+		t.Fatalf("second target calls = %d, want 1", got)
+	}
+}
+
+func TestRateLimitedTargetIsCooledDown(t *testing.T) {
+	client := tests.New(t)
+
+	limited := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`)
+	})
+	fallback := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	limitedProvider := createStubProvider(t, client, "Limited Provider", limited.server.URL+"/v1")
+	fallbackProvider := createStubProvider(t, client, "Fallback Provider", fallback.server.URL+"/v1")
+	createRoutedModel(t, client, limitedProvider, "limited-model", 100000)
+	createRoutedModel(t, client, fallbackProvider, "fallback-model", 100000)
+	createTestRoute(t, client, "limited-route", "limited-model", "fallback-model")
+
+	client.PostJSON("/v1/chat/completions", chatRequest("limited-route")).AssertOK()
+	client.PostJSON("/v1/chat/completions", chatRequest("limited-route")).AssertOK()
+
+	if got := limited.calls.Load(); got != 1 {
+		t.Fatalf("rate-limited target calls = %d, want 1 (cooldown must skip it)", got)
+	}
+	if got := fallback.calls.Load(); got != 2 {
+		t.Fatalf("fallback target calls = %d, want 2", got)
+	}
+}
+
+func TestRouteTargetCapSkipsModelBelowItsCatalogWindow(t *testing.T) {
+	client := tests.New(t)
+
+	capped := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	fallback := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	cappedProvider := createStubProvider(t, client, "Capped Provider", capped.server.URL+"/v1")
+	fallbackProvider := createStubProvider(t, client, "Fallback Provider", fallback.server.URL+"/v1")
+	createRoutedModel(t, client, cappedProvider, "capped-model", 128000)
+	createRoutedModel(t, client, fallbackProvider, "fallback-model", 128000)
+	routeID := createTestRouteWithRules(t, client, "capped-route",
+		map[string]any{"targetContext": map[string]int64{"capped-model": 8192}},
+		"capped-model", "fallback-model")
+
+	response := client.PostJSON("/v1/chat/completions", map[string]any{
+		"model":    "capped-route",
+		"messages": []map[string]any{{"role": "user", "content": strings.Repeat("hello world ", 6000)}},
+	}).AssertOK()
+
+	if !strings.Contains(response.Body, `"ok"`) {
+		t.Fatalf("downstream response not served: %s", response.Body)
+	}
+	if got := capped.calls.Load(); got != 0 {
+		t.Fatalf("capped target calls = %d, want 0", got)
+	}
+	if got := fallback.calls.Load(); got != 1 {
+		t.Fatalf("fallback target calls = %d, want 1", got)
+	}
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetContext["capped-model"] != 8192 {
+		t.Fatalf("stored target cap = %#v, want 8192", stored.Rules.TargetContext)
+	}
+
+	model := client.Get("/api/models/capped-model").AssertOK().JSON[modelContextBody]()
+	if model.Context != 128000 {
+		t.Fatalf("catalog context = %d, want 128000", model.Context)
+	}
+}
+
+func TestRouteTargetCapSurvivesUpdate(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Patch Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "patch-model", 128000)
+	routeID := createTestRoute(t, client, "patch-route", "patch-model")
+
+	client.PatchJSON("/api/routes/"+routeID, map[string]any{
+		"rules": map[string]any{
+			"targetContext": map[string]int64{"patch-model": 7000},
+		},
+	}).AssertOK()
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetContext["patch-model"] != 7000 {
+		t.Fatalf("stored target cap = %#v, want 7000", stored.Rules.TargetContext)
+	}
+}
+
+func TestRouteRejectsNegativeTargetContext(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Negative Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "negative-model", 128000)
+
+	client.PostJSON("/api/routes", map[string]any{
+		"name":        "negative-route",
+		"workspaceId": "default",
+		"targets":     []string{"negative-model"},
+		"rules": map[string]any{
+			"targetContext": map[string]int64{"negative-model": -1},
+		},
+	}).AssertUnprocessable()
+}

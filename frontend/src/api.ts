@@ -1,5 +1,6 @@
 // Typed client for the apets gateway API. Requests go to /api, which Vite
-// proxies to Granian in development; set VITE_API_BASE to point elsewhere.
+// proxies to the Go backend in development; set VITE_API_BASE to point
+// elsewhere.
 
 import type {
   ApiKey,

@@ -1,44 +1,42 @@
 # apets
 
-Granian + Starlette backend and a Vite + React + TanStack frontend, both
+Laravel for Go backend and a Vite + React + TanStack frontend, both
 hot-reloading inside Podman.
 
 The backend is a gateway control plane: workspaces, a shared provider/model
 catalog, workspace-scoped API keys and smart routes, request logs and usage,
-persisted through SQLAlchemy 2.0 async. PostgreSQL is the default; the same
-models and queries run on SQLite by changing one environment variable. The
-frontend reads and mutates that API (Vite proxies `/api` to Granian) and ships
-with a dark and a light theme and three interchangeable accent colors.
+persisted through Laravel's query builder and models. PostgreSQL is the
+default; the same code runs on SQLite by changing one environment variable.
+The frontend reads and mutates that API (Vite proxies `/api` to the Go server)
+and ships with a dark and a light theme and three interchangeable accent
+colors.
 
 ```
 compose.yaml
-backend/          Granian (Rust HTTP engine) → Starlette ASGI app
-  app/main.py       app, lifespan, shared httpx pool, health, routes
-  app/config.py     DATABASE_URL normalisation, migrate toggle
-  app/db.py         async engine/session, per-request session decorator
-  app/models.py     ORM models (dialect-neutral)
-  app/schemas.py    Pydantic request bodies (camelCase aliases)
-  app/services.py   business rules (enablement, cascades, renames, usage)
-  app/capabilities.py one vocabulary for what a model can do
-  app/serializers.py ORM → camelCase JSON consumed by the frontend
-  app/bootstrap.py  creates the default workspace on first start
-  app/api/          one module per resource
-  app/proxy.py      streaming pass-through + request accounting
-  app/upstream.py   reads {baseUrl}/models for the model picker
-  alembic.ini       Alembic config (the URL comes from app.config)
-  migrations/       schema revisions; env.py uses the app's async engine
-  tests/smoke.py    dependency-free end-to-end API check
-frontend/         Vite dev server → React + TanStack Router/Query
-  src/routes/       file-based routes (routeTree.gen.ts is generated)
-  src/components/   icons + shared UI (cards, charts, modals, pills)
-  src/theme/        design tokens, ThemeProvider, appearance menu
-  src/api.ts        typed fetch client for every /api endpoint
-  src/mock.ts       wire types shared with the backend serialisers
-  src/access.ts     pure helpers for catalog ↔ workspace enablement
+backend/           Laravel for Go (go.laravel.com) → net/http
+  main.go            laravel.Run(bootstrap.Options())
+  bootstrap/app.go   routes, middleware, drivers, migrations, error rendering
+  routes/api.go      admin API under /api
+  routes/proxy.go    catch-all OpenAI-compatible proxy
+  handlers/          one package per resource + the proxy
+  models/            struct models with explicit column tags
+  services/          business rules (enablement, cascades, renames, usage)
+  capabilities/      one vocabulary for what a model can do
+  serializers/       models → camelCase JSON consumed by the frontend
+  upstream/          reads {baseUrl}/models for the model picker
+  database/          baseline migration + (empty) seeders
+  tests/feature/     HTTP feature tests
+frontend/          Vite dev server → React + TanStack Router/Query
+  src/routes/        file-based routes (routeTree.gen.ts is generated)
+  src/components/    icons + shared UI (cards, charts, modals, pills)
+  src/theme/         design tokens, ThemeProvider, appearance menu
+  src/api.ts         typed fetch client for every /api endpoint
+  src/mock.ts        wire types shared with the backend serializers
+  src/access.ts      pure helpers for catalog ↔ workspace enablement
   src/capabilities.ts capability labels/order (mirrors the backend)
-  src/pi.ts         generates the Pi models.json provider for a workspace
-  src/store.tsx     API-backed state: loads on mount, refreshes after each mutation
-  src/styles.css    layout + component styles (consumes the theme tokens)
+  src/pi.ts          generates the Pi models.json provider for a workspace
+  src/store.tsx      API-backed state: loads on mount, refreshes after each mutation
+  src/styles.css     layout + component styles (consumes the theme tokens)
 ```
 
 Compose also runs **PostgreSQL 19** (`postgres:19-alpine`) on a named volume.
@@ -46,7 +44,7 @@ Compose also runs **PostgreSQL 19** (`postgres:19-alpine`) on a named volume.
 ## Run
 
 ```bash
-cp .env.example .env      # optional: migrate toggle, postgres credentials
+cp .env.example .env      # optional: APP_KEY, postgres credentials
 podman compose up --build
 ```
 
@@ -80,15 +78,14 @@ Credentials come from `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`,
 From another container on the compose network the host is `postgres:5432` —
 that is what the backend's `DATABASE_URL` uses.
 
-### ORM and schema
+### Models and schema
 
-SQLAlchemy 2.0 async with `asyncpg` (PostgreSQL) or `aiosqlite` (SQLite).
-`app/config.py` rewrites a plain `DATABASE_URL` to the matching async driver,
-so nothing else in the codebase knows which backend is in use:
+Laravel for Go models are plain structs with explicit `db:"..."` tags, so the
+column names stay stable across drivers. `DATABASE_URL` selects the driver:
 
 ```
-postgresql://user:pass@host/db  -> postgresql+asyncpg://...
-sqlite:///./apets.db            -> sqlite+aiosqlite:///./apets.db
+postgres://user:pass@host/db
+sqlite:storage/database.sqlite
 ```
 
 Tables (all dialect-neutral — strings, ints, floats, booleans, dates, JSON):
@@ -104,7 +101,7 @@ Tables (all dialect-neutral — strings, ints, floats, booleans, dates, JSON):
 | `request_logs` | one row per proxied call: status, latency, TTFT, tokens, tok/s, cost |
 | `usage_daily` | per-day rollup the usage endpoints read |
 
-The workspace invariants from `src/store.tsx` are enforced by `app/services.py`:
+The workspace invariants from `src/store.tsx` are enforced by `services/`:
 `enabledModels` is always a subset of the enabled providers' models; enabling a
 provider enables its models, disabling it removes them; deleting a model
 removes it everywhere and prunes it from route chains; renaming a model id
@@ -112,25 +109,29 @@ repoints workspace enablement and route targets in the same transaction.
 
 ### Migrations
 
-Alembic owns the schema. `alembic upgrade head` runs on startup by default
-(set `APETS_AUTO_MIGRATE=0` in production and run it as a separate step). The
-baseline revision `0001` creates every table. A database created by the
-earlier `create_all` bootstrap is detected — tables present but no
-`alembic_version` row — and stamped with the baseline instead of being
-recreated.
+`database/migrations/0001_01_01_000000_create_gateway_tables.go` creates every
+table and seeds the `default` workspace. Laravel records applied migrations in
+its own `migrations` table; the baseline detects a pre-existing schema
+(`providers` present) and leaves it alone, so an older database can be adopted.
+
+The production entrypoint runs `./apets migrate --force` before serving, and
+the dev entrypoint runs `go run . migrate --force` before starting `air`; both
+retry while Postgres starts. Locally:
 
 ```bash
-podman exec -w /app apets-backend alembic current
-podman exec -w /app apets-backend alembic history
+export PATH="$HOME/.local/go/bin:$PATH"
+cd backend
 
-# after changing app/models.py:
-podman exec -w /app apets-backend alembic revision --autogenerate -m "add x"
-# review migrations/versions/<rev>_add_x.py, then:
-podman exec -w /app apets-backend alembic upgrade head
+# SQLite
+DATABASE_URL=sqlite:storage/database.sqlite go run . migrate --force
+DATABASE_URL=sqlite:storage/database.sqlite go run .
+
+# or the compose Postgres
+DATABASE_URL=postgres://apets:apets@127.0.0.1:5432/apets go run . migrate --force
 ```
 
-`migrations/env.py` reads `DATABASE_URL` from `app.config`, so the CLI always
-targets the same database as the app — PostgreSQL or SQLite, same revisions.
+After changing a model or adding a table, add a migration in
+`database/migrations/` and append it to `migrations.All`.
 
 Provider secrets live in `providers.api_key` as plain text (the API only ever
 returns a mask). Encrypt that column at rest before running this anywhere real.
@@ -140,26 +141,23 @@ credentials in transit — terminate TLS in front of the gateway.
 
 ### SQLite instead of PostgreSQL
 
-The app falls back to SQLite when `DATABASE_URL` is unset, which is handy for
-local runs and tests:
+SQLite is the local default and what the feature tests use:
 
 ```bash
-DATABASE_URL=sqlite+aiosqlite:///./apets.db \
-  granian --interface asgi --port 8000 app.main:app
+DATABASE_URL=sqlite:storage/database.sqlite go run .
 ```
 
-Foreign keys are enabled with `PRAGMA foreign_keys=ON` on every SQLite
-connection; without it `ON DELETE CASCADE` is a no-op and the two backends
-would behave differently.
+Foreign keys are enabled on every SQLite connection by the driver; without it
+`ON DELETE CASCADE` is a no-op and the two backends would behave differently.
 
 ### Empty start
 
 The database starts with no catalog. Providers, models, routes, workspace keys
 and any extra workspaces are created by the user through the API; a provider
 with no key returns 503 from the proxy until one is added. The only row
-inserted on first start is the `default` workspace (`app/bootstrap.py`), which
-serves the root `/v1` prefix and is the fallback when neither a URL prefix,
-workspace key nor `x-apets-workspace` is present. The API refuses to delete it.
+inserted by the baseline migration is the `default` workspace, which serves
+the root `/v1` prefix and is the fallback when neither a URL prefix, workspace
+key nor `x-apets-workspace` is present. The API refuses to delete it.
 
 ### Data survival
 
@@ -203,13 +201,15 @@ podman exec apets-postgres pg_dump -U apets -d apets -Fc > apets-$(date +%F).dum
 
 | What | How |
 |---|---|
-| `backend/**/*.py` | bind-mounted to `/app`; `granian --reload` restarts the worker |
+| `backend/**/*.go` | bind-mounted to `/app`; `air` rebuilds and restarts on change |
 | `frontend/src/**` | bind-mounted to `/app`; Vite HMR over the websocket on :5173 |
-| `requirements.txt` | rebuild: `podman compose up --build backend` |
+| `go.mod` / `go.sum` | `air` rebuilds; new modules download into the `go_mod_cache` volume |
 | `package.json` | rebuild: `podman compose up --build frontend` |
 
-Only `--reload-paths /app/app` is watched, so touching `.env` does not restart
-the worker — restart the service instead.
+The backend container runs `air` against the bind-mounted source, with named
+volumes for the Go module and build caches, so only the first build is slow.
+For a lighter loop you can also run `air` (or `go run .`) on the host against
+the compose Postgres. Tests run on an in-memory SQLite database: `go test ./...`.
 
 If HMR misses changes on an unusual storage driver, set
 `CHOKIDAR_USEPOLLING=1` on the frontend service.
@@ -217,9 +217,9 @@ If HMR misses changes on an unusual storage driver, set
 ## Endpoints
 
 JSON in, JSON out. Field names are camelCase on the wire (`baseUrl`,
-`workspaceIds`, `enabledModels`) to match the frontend types; the Python side is
-snake_case and both spellings are accepted on input. Errors look like
-`{"error": "..."}`; validation failures add a `details` array and return 422.
+`workspaceIds`, `enabledModels`) to match the frontend types; storage stays
+snake_case. Errors look like `{"error": "..."}`; validation failures add a
+`details` array and return 422.
 
 | Method | Path | What |
 |---|---|---|
@@ -385,9 +385,12 @@ whichever target it picks.
 ```bash
 curl -s -X POST localhost:8000/api/routes -H 'content-type: application/json' -d '{
   "name": "fast", "workspaceId": "default",
-  "targets": ["gpt-4o-mini", "claude-sonnet-4-6"],
+  "targets": ["qwen-3-8b", "claude-sonnet-4-6"],
   "strategy": "failover",
-  "rules": {"requireCapabilities": ["tools"], "minContext": 128000},
+  "rules": {
+    "requireCapabilities": ["tools"],
+    "targetContext": {"qwen-3-8b": 8192}
+  },
   "cooldownSeconds": 60
 }' | jq
 ```
@@ -398,8 +401,9 @@ curl -s -X POST localhost:8000/api/routes -H 'content-type: application/json' -d
 | `targets` | ordered model ids, at most 10; the first that answers wins |
 | `strategy` | `failover` (always start at the top) or `round_robin` (rotate the start) |
 | `rules.requireCapabilities` | every target must have all of these capabilities |
-| `rules.minContext` | targets with a smaller context window are skipped |
-| `cooldownSeconds` | after a failure (5xx, 408, 409, 425, 429, transport error) the target is parked this long |
+| `rules.minContext` | targets whose effective window is smaller are skipped |
+| `rules.targetContext` | per-target caps keyed by model id; the effective window is the smaller of this and the catalog context |
+| `cooldownSeconds` | after an availability failure (5xx, 408, 409, 425, 429, transport error) the target is parked this long; a context-overflow rejection never parks it |
 
 Resolution order: the body's `model` is matched against route names first, then
 against the catalog. A route name is local to its workspace, so
@@ -409,23 +413,50 @@ an id in neither place is a 404. Route targets need not be enabled in the
 workspace: enablement hides a model from direct calls, while the route name is
 its own access path.
 
+Before calling a target, the proxy estimates the request's token footprint —
+message content, a per-message chat-template overhead, the serialized tool
+schemas and the reserved output (`max_tokens` or `max_completion_tokens`) — and
+skips targets whose effective context window is smaller. The estimate uses the
+`cl100k_base` tokenizer, the smallest vocabulary in the current cluster, so it
+errs high for models with larger vocabularies: a borderline request may escalate
+to a bigger model, but a request that cannot fit is never sent to a small one. A
+target whose effective window is `0` is treated as unknown and stays eligible,
+so a catalog row that never reported a window is not a routing outage.
+
+`models.context` is the model's stated window and the default limit. A route can
+cap a specific target with `rules.targetContext`, keyed by model id. The
+effective window is the smaller known value, so a free-tier key that allows only
+8k is configured on the route while the catalog keeps advertising the model's
+128k. A cap never raises the catalog window, and a target with no entry uses the
+catalog value.
+
+When every target in the chain is too small, the proxy answers `400` locally,
+naming the estimate and the largest effective context window in the chain,
+without contacting a provider. If the estimate said a target fits but its
+upstream still rejects the prompt for length, the proxy advances to the next
+target; that rejection reaches the client only when no later target serves the
+request.
+
 Cooldowns and the round-robin cursor live in the worker process, so a restart
 forgets them; that is deliberate — they only exist to stop hammering a model
-that just failed.
+that just failed. Only availability failures cool a target down. A context
+overflow says the request was wrong for that target, not that the target is
+unhealthy, so it stays eligible for the next request.
 
 The frontend reaches the backend through Vite's `/api` proxy, so the browser
 only ever talks to :5173 and CORS is a non-issue in dev.
 
-### Smoke test
+### Tests
 
 ```bash
-BASE=http://localhost:8000 python backend/tests/smoke.py
+cd backend
+go test ./...
 ```
 
-Standard-library only. It exercises the CRUD paths, the workspace
-enablement rules, model renaming, cascades, validation errors and the usage
-endpoints, then removes what it created. It passes unchanged against
-PostgreSQL and SQLite, which is the point of keeping the ORM dialect-neutral.
+The feature tests in `backend/tests/feature` run against an in-memory SQLite
+database and cover the CRUD paths, workspace enablement rules, model renaming,
+cascades, validation errors, key handling, usage shapes and the proxy. The data
+layer stays dialect-neutral, so the same code runs on PostgreSQL and SQLite.
 
 ## Front-end dashboard
 
@@ -578,10 +609,13 @@ The appearance popover lives at the bottom of the rail (sliders icon).
   The trade-off: fixed names mean no `--scale`, and a second checkout of this
   project cannot run at the same time. Drop `container_name` if you need either.
 
-- One `httpx.AsyncClient` per worker, created in `lifespan`. With
-  `--workers N` you get N pools and N× upstream sockets — size rate limits
-  accordingly. `--reload` pins the dev server to a single worker.
+- The Go server keeps one shared `httpclient` per process, with a 600s
+  timeout and no redirect following. Cooldowns and the round-robin cursor are
+  also per process, so running several instances gives each its own routing
+  memory.
 - `routeTree.gen.ts` is generated by the TanStack Router plugin on first
   `npm run dev`. `npm run typecheck` fails until it exists once.
-- Prod: drop `--reload`, add `--workers <cores>`, stop bind-mounting, and
-  `COPY` the source in the Dockerfile instead.
+- Prod: compose builds the `dev` target. Build the final image with
+  `podman build -t apets-backend ./backend` (the last stage is `runtime`), run
+  several instances behind a reverse proxy, and run `./apets migrate --force`
+  as a separate deploy step rather than on every boot.
