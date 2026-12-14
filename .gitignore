@@ -1,0 +1,18 @@
+.env
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# sqlite fallback / local databases
+*.db
+*.sqlite3

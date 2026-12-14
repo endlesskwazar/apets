@@ -1,0 +1,587 @@
+# apets
+
+Granian + Starlette backend and a Vite + React + TanStack frontend, both
+hot-reloading inside Podman.
+
+The backend is a gateway control plane: workspaces, a shared provider/model
+catalog, workspace-scoped API keys and smart routes, request logs and usage,
+persisted through SQLAlchemy 2.0 async. PostgreSQL is the default; the same
+models and queries run on SQLite by changing one environment variable. The
+frontend reads and mutates that API (Vite proxies `/api` to Granian) and ships
+with a dark and a light theme and three interchangeable accent colors.
+
+```
+compose.yaml
+backend/          Granian (Rust HTTP engine) → Starlette ASGI app
+  app/main.py       app, lifespan, shared httpx pool, health, routes
+  app/config.py     DATABASE_URL normalisation, migrate toggle
+  app/db.py         async engine/session, per-request session decorator
+  app/models.py     ORM models (dialect-neutral)
+  app/schemas.py    Pydantic request bodies (camelCase aliases)
+  app/services.py   business rules (enablement, cascades, renames, usage)
+  app/capabilities.py one vocabulary for what a model can do
+  app/serializers.py ORM → camelCase JSON consumed by the frontend
+  app/bootstrap.py  creates the default workspace on first start
+  app/api/          one module per resource
+  app/proxy.py      streaming pass-through + request accounting
+  app/upstream.py   reads {baseUrl}/models for the model picker
+  alembic.ini       Alembic config (the URL comes from app.config)
+  migrations/       schema revisions; env.py uses the app's async engine
+  tests/smoke.py    dependency-free end-to-end API check
+frontend/         Vite dev server → React + TanStack Router/Query
+  src/routes/       file-based routes (routeTree.gen.ts is generated)
+  src/components/   icons + shared UI (cards, charts, modals, pills)
+  src/theme/        design tokens, ThemeProvider, appearance menu
+  src/api.ts        typed fetch client for every /api endpoint
+  src/mock.ts       wire types shared with the backend serialisers
+  src/access.ts     pure helpers for catalog ↔ workspace enablement
+  src/capabilities.ts capability labels/order (mirrors the backend)
+  src/pi.ts         generates the Pi models.json provider for a workspace
+  src/store.tsx     API-backed state: loads on mount, refreshes after each mutation
+  src/styles.css    layout + component styles (consumes the theme tokens)
+```
+
+Compose also runs **PostgreSQL 19** (`postgres:19-alpine`) on a named volume.
+
+## Run
+
+```bash
+cp .env.example .env      # optional: migrate toggle, postgres credentials
+podman compose up --build
+```
+
+- frontend → <http://localhost:5173>
+- backend  → <http://localhost:8000/api/health>
+- postgres → `127.0.0.1:5432` (user/password/db `apets` by default)
+
+All published ports are bound to `127.0.0.1`, so nothing is reachable from the
+LAN — not even if your firewall is wide open. To expose a port on purpose,
+change it to `0.0.0.0:5173:5173` (or a specific interface IP).
+
+Inside the containers the servers still bind `0.0.0.0`; that is required for
+Podman's port forward to reach them, and it is not reachable from outside.
+
+`podman compose` needs a provider. If it errors, install one:
+
+```bash
+pipx install podman-compose      # or: dnf install podman-compose
+podman compose up --build        # or: podman-compose up --build
+```
+
+## Database
+
+```bash
+podman exec -it apets-postgres psql -U apets -d apets   # inside the container
+psql postgresql://apets:apets@127.0.0.1:5432/apets       # from the host
+```
+
+Credentials come from `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`,
+`POSTGRES_DB`); the defaults in `compose.yaml` are `apets`/`apets`/`apets`.
+From another container on the compose network the host is `postgres:5432` —
+that is what the backend's `DATABASE_URL` uses.
+
+### ORM and schema
+
+SQLAlchemy 2.0 async with `asyncpg` (PostgreSQL) or `aiosqlite` (SQLite).
+`app/config.py` rewrites a plain `DATABASE_URL` to the matching async driver,
+so nothing else in the codebase knows which backend is in use:
+
+```
+postgresql://user:pass@host/db  -> postgresql+asyncpg://...
+sqlite:///./apets.db            -> sqlite+aiosqlite:///./apets.db
+```
+
+Tables (all dialect-neutral — strings, ints, floats, booleans, dates, JSON):
+
+| Table | What |
+|---|---|
+| `providers` | upstream name, base URL, secret, auth header/prefix, extra headers, health, counters |
+| `models` | catalog id, display name, `provider_id`, context window, in/out prices, counters (total requests and the routed share) |
+| `workspaces` | name, routing slug (`""` for the default), on/off switch, budget, spend, counters |
+| `api_keys` | workspace-scoped client key: sha256 of the secret, mask, last use, counter |
+| `workspace_providers` / `workspace_models` | which catalog entries each workspace exposes directly |
+| `routes` | workspace-scoped name → ordered model chain, rules and cooldown |
+| `request_logs` | one row per proxied call: status, latency, TTFT, tokens, tok/s, cost |
+| `usage_daily` | per-day rollup the usage endpoints read |
+
+The workspace invariants from `src/store.tsx` are enforced by `app/services.py`:
+`enabledModels` is always a subset of the enabled providers' models; enabling a
+provider enables its models, disabling it removes them; deleting a model
+removes it everywhere and prunes it from route chains; renaming a model id
+repoints workspace enablement and route targets in the same transaction.
+
+### Migrations
+
+Alembic owns the schema. `alembic upgrade head` runs on startup by default
+(set `APETS_AUTO_MIGRATE=0` in production and run it as a separate step). The
+baseline revision `0001` creates every table. A database created by the
+earlier `create_all` bootstrap is detected — tables present but no
+`alembic_version` row — and stamped with the baseline instead of being
+recreated.
+
+```bash
+podman exec -w /app apets-backend alembic current
+podman exec -w /app apets-backend alembic history
+
+# after changing app/models.py:
+podman exec -w /app apets-backend alembic revision --autogenerate -m "add x"
+# review migrations/versions/<rev>_add_x.py, then:
+podman exec -w /app apets-backend alembic upgrade head
+```
+
+`migrations/env.py` reads `DATABASE_URL` from `app.config`, so the CLI always
+targets the same database as the app — PostgreSQL or SQLite, same revisions.
+
+Provider secrets live in `providers.api_key` as plain text (the API only ever
+returns a mask). Encrypt that column at rest before running this anywhere real.
+Workspace API keys are different: only a SHA-256 of the secret is stored, so a
+database leak cannot be replayed against the proxy. They are still bearer
+credentials in transit — terminate TLS in front of the gateway.
+
+### SQLite instead of PostgreSQL
+
+The app falls back to SQLite when `DATABASE_URL` is unset, which is handy for
+local runs and tests:
+
+```bash
+DATABASE_URL=sqlite+aiosqlite:///./apets.db \
+  granian --interface asgi --port 8000 app.main:app
+```
+
+Foreign keys are enabled with `PRAGMA foreign_keys=ON` on every SQLite
+connection; without it `ON DELETE CASCADE` is a no-op and the two backends
+would behave differently.
+
+### Empty start
+
+The database starts with no catalog. Providers, models, routes, workspace keys
+and any extra workspaces are created by the user through the API; a provider
+with no key returns 503 from the proxy until one is added. The only row
+inserted on first start is the `default` workspace (`app/bootstrap.py`), which
+serves the root `/v1` prefix and is the fallback when neither a URL prefix,
+workspace key nor `x-apets-workspace` is present. The API refuses to delete it.
+
+### Data survival
+
+Data lives in the `apets_pgdata` named volume. Restarting is always safe —
+nothing is lost by:
+
+```bash
+podman restart apets-postgres
+podman compose restart postgres
+podman compose stop postgres && podman compose start postgres
+podman compose down && podman compose up -d        # no -v
+podman compose up --build postgres                 # recreate / rebuild
+```
+
+Only deleting the volume loses data:
+
+```bash
+podman compose down -v                             # -v removes volumes
+podman volume rm apets_pgdata
+podman volume prune
+podman system reset
+```
+
+- The volume mounts at `/var/lib/postgresql`, **not** `/var/lib/postgresql/data`:
+  since PostgreSQL 18 the image keeps `PGDATA` at
+  `/var/lib/postgresql/<major>/docker`. Mounting `.../data` puts the real files
+  outside the volume, so they *are* lost on every recreate — that path is the
+  one thing here that would bite on a restart.
+- `stop_grace_period: 60s` lets postgres finish a clean shutdown on
+  `stop`/`down` instead of being SIGKILLed at the 10s default.
+- Changing `POSTGRES_*` has no effect on an initialized volume — the entrypoint
+  only uses them on first start. Wipe the volume to apply new credentials.
+
+To back up by hand (`-Fc` is restorable with `pg_restore`):
+
+```bash
+podman exec apets-postgres pg_dump -U apets -d apets -Fc > apets-$(date +%F).dump
+```
+
+## Hot reload
+
+| What | How |
+|---|---|
+| `backend/**/*.py` | bind-mounted to `/app`; `granian --reload` restarts the worker |
+| `frontend/src/**` | bind-mounted to `/app`; Vite HMR over the websocket on :5173 |
+| `requirements.txt` | rebuild: `podman compose up --build backend` |
+| `package.json` | rebuild: `podman compose up --build frontend` |
+
+Only `--reload-paths /app/app` is watched, so touching `.env` does not restart
+the worker — restart the service instead.
+
+If HMR misses changes on an unusual storage driver, set
+`CHOKIDAR_USEPOLLING=1` on the frontend service.
+
+## Endpoints
+
+JSON in, JSON out. Field names are camelCase on the wire (`baseUrl`,
+`workspaceIds`, `enabledModels`) to match the frontend types; the Python side is
+snake_case and both spellings are accepted on input. Errors look like
+`{"error": "..."}`; validation failures add a `details` array and return 422.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/health` | liveness + which database is in use |
+| GET/POST | `/api/providers` | list / add a provider (optionally enabling it in workspaces) |
+| GET/PATCH/DELETE | `/api/providers/{id}` | read / edit / remove (removes its models too) |
+| GET | `/api/providers/{id}/upstream-models` | what the provider reports at `{baseUrl}/models`, for the picker |
+| GET/POST | `/api/models` | list / add a model (context, prices, capabilities) |
+| GET/PATCH/DELETE | `/api/models/{id}` | read / edit (renaming the id repoints everything) / remove |
+| GET/POST | `/api/workspaces` | list / create |
+| GET/PATCH/DELETE | `/api/workspaces/{id}` | read / edit / remove (the default is protected) |
+| PUT/DELETE | `/api/workspaces/{id}/providers/{providerId}` | enable / disable a provider (its models follow) |
+| PUT/DELETE | `/api/workspaces/{id}/models/{modelId}` | enable / disable one model |
+| PUT | `/api/workspaces/{id}/providers/{providerId}/models` | body `{"enabled": true}` — all of that provider's models |
+| GET | `/api/keys?workspaceId=` | list keys (masks only, never the secret) |
+| POST | `/api/keys` | create a key for a workspace — the only response carrying the secret |
+| GET/PATCH/DELETE | `/api/keys/{id}` | read / rename / revoke a key |
+| GET/POST | `/api/routes?workspaceId=` | list / create a smart route (names are unique per workspace) |
+| GET/PATCH/DELETE | `/api/routes/{id}` | read / edit / remove |
+| GET | `/api/requests?workspaceId=&limit=` | recent proxied calls |
+| GET | `/api/usage?days=30` | summary, daily series, calendar, top models |
+| any | `/v1/{path}` | streaming pass-through for the default workspace |
+| any | `/{slug}/v1/{path}` | streaming pass-through for a named workspace |
+
+```bash
+curl -s localhost:8000/api/providers | jq
+curl -s localhost:8000/api/usage?days=7 | jq .summary
+
+curl -s -X PUT localhost:8000/api/workspaces/default/providers/groq | jq .enabledModels
+
+# What the provider itself serves, so you never have to guess model ids:
+curl -s localhost:8000/api/providers/deepinfra/upstream-models | jq '.models[:3]'
+
+curl -s localhost:8000/api/models -H 'content-type: application/json' -d '{
+  "id": "my-model", "name": "My Model", "providerId": "openai",
+  "context": 128000, "inputPrice": 1, "outputPrice": 2,
+  "capabilities": ["chat", "tools", "vision"],
+  "workspaceIds": ["default"]
+}' | jq
+```
+
+`upstream-models` reads `{baseUrl}/models` with the stored key and never
+writes to the catalog: it returns `{"providerId", "count", "models"}`, where
+each entry carries whatever metadata the provider volunteered (`name`,
+`context`, `inputPrice`, `outputPrice` — per 1M tokens, converted from
+OpenRouter-style per-token strings — and `capabilities`, normalised from the
+provider's own tags). OpenAI-style `{"data": [...]}`, bare
+lists and Gemini's `models/` prefix are all understood; unknown entries are
+skipped. A provider without a key returns 409, and an upstream failure returns
+502 with its message.
+
+The proxy is an OpenAI-compatible base URL, not a provider path. The default
+workspace is served at `/v1`, every other workspace at `/{slug}/v1`, and the
+request body's `model` picks the target. A catalog model id resolves to its
+provider (and key) from the database, so a provider added through the API is
+immediately routable; a model id that matches a smart route name resolves to
+that route's chain. There is no provider in the path, so an unknown model id
+is a `404`.
+
+Workspace selection follows the URL. A workspace API key may also select its
+workspace, but a key used under another workspace's prefix is a `403`; without
+a key, `x-apets-workspace: <id-or-slug>` is honoured, falling back to the
+default workspace. `GET /v1/models` lists the catalog entries and routes the
+workspace can use.
+
+Workspace enablement is enforced at the proxy, not only in the UI. A
+workspace switched off (`PATCH /api/workspaces/{id}` with `{"enabled":
+false}`) refuses every call with `403` before anything else is considered. For
+an enabled workspace, a direct call to a catalog model is a `403` when the
+workspace has not enabled the model's provider or the model itself. Enablement
+only controls what is exposed *directly* (by model id and in `/v1/models`);
+smart-route targets may be any catalog model, so switching a model off does
+not break a route that uses it. A route whose targets have vanished from the
+catalog or whose providers have no key still returns `400` with the reason.
+Every call is recorded in `request_logs` and rolled into `usage_daily`
+(status, latency, tokens, spend, time to first token and tokens per second).
+The model that actually answered gets the request counter, whether it was
+called directly or picked as a smart-route target; `models.routed_requests_24h`
+keeps the routed share so the UI can show a model's usage and mark the part
+that came through smart routing.
+Token usage is read from non-streaming JSON responses and from the final
+`usage` block of SSE responses; the SSE bytes themselves are still passed
+through untouched, and streamed calls ask for usage with
+`stream_options.include_usage` when the client did not set it. A provider with
+no key returns 503 instead of calling upstream.
+
+Streamed accounting is written by a task detached from the request. Clients
+that close the connection the moment they see the last chunk (`[DONE]`) cancel
+the streaming response, and anything awaited in its `finally` never runs — so
+the row is scheduled first, not awaited. Without that, a hang-up on the final
+chunk silently dropped the call from `request_logs`, which is how streamed
+calls to some providers went unrecorded while `curl` calls were logged.
+
+```bash
+# default workspace
+curl -N http://localhost:8000/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"hi"}]}'
+
+# named workspace
+curl -N http://localhost:8000/prod/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}'
+```
+
+### Workspace keys
+
+A key is a client credential for the proxy, scoped to exactly one workspace.
+It selects that workspace on un-prefixed calls, and must agree with the URL
+prefix on `/{slug}/v1/...` calls, so a key handed to one team cannot route
+another team's models or spend another team's budget. Keys are optional: the
+URL prefix and header fallback stay for local use and for existing clients.
+
+```bash
+# Create one. The `secret` in this response is the only copy that ever exists.
+curl -s -X POST localhost:8000/api/keys -H 'content-type: application/json' \
+  -d '{"name":"Production app","workspaceId":"prod"}' | jq
+# { "id": "…", "workspaceId": "prod", "name": "Production app",
+#   "keyMasked": "apk_1a2b…9z8y", "requests24h": 0,
+#   "createdAt": "…", "lastUsedAt": null,
+#   "secret": "apk_1a2b…" }
+
+curl -s localhost:8000/api/keys?workspaceId=prod | jq   # masks only, never the secret
+curl -s -X DELETE localhost:8000/api/keys/<id>          # revoke = delete the hash
+```
+
+Clients present the key in either header; both are consumed by the proxy and
+never forwarded upstream:
+
+```bash
+curl -N http://localhost:8000/prod/v1/chat/completions \
+  -H 'authorization: Bearer apk_1a2b…' \
+  -H 'content-type: application/json' \
+  -d '{"model":"fast","messages":[{"role":"user","content":"hi"}]}'
+
+# equivalent, for clients whose Authorization header is already taken:
+curl … -H 'x-apets-key: apk_1a2b…'
+```
+
+| Situation | Result |
+|---|---|
+| key resolves | the call is routed in that key's workspace; `lastUsedAt` and the key's counter are updated |
+| unknown or revoked key | `401` — never a silent fallback to the default workspace |
+| key + a different URL prefix or `x-apets-workspace` | `403` — the key wins, but the contradiction is an error |
+| no key | the URL prefix, then `x-apets-workspace`, then the default workspace |
+
+`Authorization: Bearer <token>` is only treated as a gateway key when the
+token starts with `apk_`, so a client's own upstream-style bearer is ignored
+rather than rejected. Revoking deletes the row, so the secret stops resolving
+on the next request; there is no grace period and no rotation endpoint —
+create a second key, move clients over, then revoke the first.
+
+These keys gate the proxy, not the admin API under `/api/*`. The control plane
+is still unauthenticated: put it behind your own access control before
+exposing it beyond localhost.
+
+### Smart routing
+
+A route is a named chain of models. Clients keep sending one name as `model`;
+the proxy resolves it inside the request's workspace and rewrites the body to
+whichever target it picks.
+
+```bash
+curl -s -X POST localhost:8000/api/routes -H 'content-type: application/json' -d '{
+  "name": "fast", "workspaceId": "default",
+  "targets": ["gpt-4o-mini", "claude-sonnet-4-6"],
+  "strategy": "failover",
+  "rules": {"requireCapabilities": ["tools"], "minContext": 128000},
+  "cooldownSeconds": 60
+}' | jq
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | what clients send as `model`; unique per workspace |
+| `targets` | ordered model ids, at most 10; the first that answers wins |
+| `strategy` | `failover` (always start at the top) or `round_robin` (rotate the start) |
+| `rules.requireCapabilities` | every target must have all of these capabilities |
+| `rules.minContext` | targets with a smaller context window are skipped |
+| `cooldownSeconds` | after a failure (5xx, 408, 409, 425, 429, transport error) the target is parked this long |
+
+Resolution order: the body's `model` is matched against route names first, then
+against the catalog. A route name is local to its workspace, so
+`POST /v1/chat/completions` with `{"model":"fast"}` can mean different chains in
+different workspaces. A route with no usable target returns 400 with a reason;
+an id in neither place is a 404. Route targets need not be enabled in the
+workspace: enablement hides a model from direct calls, while the route name is
+its own access path.
+
+Cooldowns and the round-robin cursor live in the worker process, so a restart
+forgets them; that is deliberate — they only exist to stop hammering a model
+that just failed.
+
+The frontend reaches the backend through Vite's `/api` proxy, so the browser
+only ever talks to :5173 and CORS is a non-issue in dev.
+
+### Smoke test
+
+```bash
+BASE=http://localhost:8000 python backend/tests/smoke.py
+```
+
+Standard-library only. It exercises the CRUD paths, the workspace
+enablement rules, model renaming, cascades, validation errors and the usage
+endpoints, then removes what it created. It passes unchanged against
+PostgreSQL and SQLite, which is the point of keeping the ORM dialect-neutral.
+
+## Front-end dashboard
+
+Routes: `/` overview, `/usage`, `/providers`, `/models`, `/routes`,
+`/workspaces`. `src/store.tsx` loads the catalog, workspaces, keys, routes,
+request log and the 30/365-day usage reports from the API on mount; every
+mutation calls the API and then refreshes, so the UI always reflects the
+database.
+Failures surface as an error toast, and an unreachable API shows a retry
+banner. `src/api.ts` is the only module that talks HTTP; `src/mock.ts` is now
+just the wire types. ISO timestamps (`createdAt`, request `time`) are formatted
+in `src/lib.ts`. The workspace switcher filters the recent-request table
+client-side; usage reports are gateway-wide.
+
+Catalog vs workspace model (mirrored in the types in `src/mock.ts`):
+
+- **Global catalog** — `Provider` and `Model` have no `enabled` flag. They are
+  added on `/providers` and `/models`, and adding either can enable it in one
+  or more workspaces right away.
+- **Adding models** — *Add model* has two modes. **Single model** types an id
+  and metadata by hand; **Browse provider** calls
+  `/api/providers/{id}/upstream-models`, filters the answer as you type and
+  lets you tick several at once, then creates them with the metadata the
+  provider reported and the workspace enablement you chose. Ids already in the
+  catalog are marked and cannot be picked twice.
+- **What a model costs and does** — each picker row shows the context window,
+  the price per 1M input/output tokens and capability chips, as far as the
+  provider reports them (DeepInfra returns all three; OpenAI-compatible
+  providers that only return ids show just the id). The same chips appear in
+  the catalog table, and the add/edit form lets you toggle them. The
+  vocabulary is fixed and mirrored on both sides: `chat`, `tools`, `vision`,
+  `reasoning`, `json`, `embedding`, `image`, `video`, `audio`, `ocr`.
+- **Editing models** — the pencil on `/models` opens the same form used to add
+  one, editing global metadata (id, display name, provider, context, prices).
+  Renaming the id rewrites `Workspace.enabledModels` and every route chain
+  using it; moving the model to another provider enables that provider in
+  workspaces where the model is already on. Remove is two-step and cascades:
+  the model leaves every workspace and every route chain. Providers are add-only in
+  the UI (the API also supports edit and delete).
+- **Workspace switch** — every workspace card has an `Enabled`/`Disabled`
+  toggle (`Workspace.enabled`, default on) that replaces the old
+  “Use workspace” button. Disabling keeps keys, routes and access settings but
+  the proxy answers `403` for calls routed there; the dashboard can still
+  inspect it.
+- **Per-workspace enablement** — `Workspace.enabledProviders` and
+  `Workspace.enabledModels` hold catalog ids. `enabledModels` is always a
+  subset of the enabled providers' models. Toggling a provider on enables all
+  of its models; the access dialog can then switch individual models off
+  (“all or some”), or turn all of them back on at once. The proxy enforces
+  this for direct calls (`403` for a disabled provider or model), so the
+  dialog is the access boundary for model ids — smart routes can still target
+  anything in the catalog. `src/access.ts` has the
+  helpers (`workspacesWithProvider`, `workspacesRoutingModel`, …) used by the
+  tables.
+- **Smart routes are local** — `SmartRoute.workspaceId` is required, route
+  names only need to be unique inside a workspace, and the route form offers
+  every catalog model: a workspace can route to a model it has not enabled,
+  it just cannot call that model directly. Targets that are not enabled are
+  marked *route-only*. The `/routes` filter follows the workspace scope.
+- **Keys are local too** — *Keys* on a workspace card opens its credentials.
+  The secret is shown once in the dialog (with copy and the exact
+  `Authorization` header); after closing it only the mask, creation date, last
+  use and request count are visible. Revoke is two-step. The key list is
+  loaded with the rest of the store, so the workspace cards can show a count.
+- **Pi agent config** — *Pi config* on a workspace card (the default card has
+  one too) generates a `models.json` provider from the workspace's enabled
+  chat models and its enabled smart routes. Routes appear as ordinary model
+  entries named after the route (that name is what clients send as `model`);
+  their `contextWindow`, `reasoning`/vision and cost come from the targets,
+  using the tightest capability and context across the chain and the most
+  expensive target's price, so the local estimate is never optimistic. Routes
+  with no resolvable target are left out. Nothing is written to disk: the
+  dialog shows the JSON with a
+  copy button, and the user merges it into `~/.pi/agent/models.json`. The
+  provider uses `openai-completions` and `apiKey: "$APETS_API_KEY"` (the
+  variable must exist — Pi hides a provider whose key does not resolve). Its
+  provider-level `baseUrl` is the OpenAI-style workspace URL: `{gateway}/v1`
+  for the default workspace, `{gateway}/{slug}/v1` for the others. Any
+  non-`apk_` placeholder works locally because the URL prefix already selects
+  the workspace. Models need no per-model URL; the gateway routes by the
+  body's `model`.
+  Catalog metadata maps onto Pi's fields: `context` → `contextWindow`, prices →
+  `cost.input`/`output`/`cacheRead`, and the `reasoning`/`vision` capabilities
+  → `reasoning` and `input`. Pi normally infers wire differences (thinking
+  format, max-tokens field) from the URL it talks to; through the gateway that
+  URL is the gateway, so the generator derives those `compat` fields from the
+  upstream's `base_url` instead and writes them per model.
+  Pi pins a model as `provider/model`, so the provider id
+  (`apets`, `apets-{slug}`) is part of every session's identity — renaming a
+  workspace slug renames the provider and invalidates sessions already pinned
+  to it.
+  Embedding and media-generation entries are skipped. The gateway URL is
+  editable and defaults to `VITE_GATEWAY_URL`, `:8000` when served from the
+  Vite dev server, or the page origin.
+
+The access dialog on `/workspaces` is the single place that flips catalog
+entries on/off for a workspace; `/providers` and `/models` only show where each
+entry is enabled.
+
+Routing model reflected in the UI: the default workspace is served at the root
+(`/v1/…`), named workspaces under their slug (`/{slug}/v1/…`).
+
+## Theming
+
+Colors live in exactly one place: `src/theme/tokens.ts`. `buildTheme(mode,
+accent)` derives a flat map of CSS custom properties from two mode palettes
+(`MODES`), the functional status palette (`STATUS`) and the accent family
+(`ACCENTS`). `ThemeProvider` writes those properties onto `<html>` and sets
+`data-theme` / `data-accent`; `styles.css` only ever references the tokens.
+
+```
+ThemeProvider (preference: system | light | dark, accent)
+  └─ buildTheme(mode, accent)
+       ├─ cssVars   → document.documentElement.style.setProperty(...)
+       └─ colors    → useTheme().colors for SVG/canvas charts
+```
+
+- **Add an accent** — append one entry to `ACCENTS` (base, hi, text and three
+gradient stops per mode) and to `ACCENT_ORDER`. Soft fills, borders, glows,
+heatmap steps and button gradients are derived automatically.
+- **Add a token** — add it to the mode palette (or derive it in
+`accentScale`) and expose it in `buildTheme`'s `cssVars`; then use
+`var(--your-token)` in CSS. Unused/dangling tokens are easy to spot because
+nothing else hard-codes colors.
+- **In components** — prefer CSS classes. When a value must reach an SVG
+attribute or inline style (charts, provider dots, calendar legend), read it
+from `useTheme().colors` so it re-renders on theme change.
+- **Persistence** — the choice is stored in `localStorage` under
+`apets:appearance`; `initTheme()` applies it in `main.tsx` before the first
+paint to avoid a flash. `prefers-color-scheme` is followed when the preference
+is `system`.
+- **Contrast** — functional colors are constant across accents and tuned per
+mode for WCAG AA; accent text tokens (`--accent-text`, `--success-text`, …)
+are the ones to use on tinted fills.
+
+The appearance popover lives at the bottom of the rail (sliders icon).
+
+## Notes
+
+- Container names are pinned in `compose.yaml` (`apets-backend`,
+  `apets-frontend`, `apets-postgres`), so you can use them directly instead of
+  the generated `apets_backend_1` form:
+
+  ```bash
+  podman logs -f apets-backend
+  podman exec -it apets-frontend sh
+  podman exec -it apets-postgres psql -U apets -d apets
+  ```
+
+  The trade-off: fixed names mean no `--scale`, and a second checkout of this
+  project cannot run at the same time. Drop `container_name` if you need either.
+
+- One `httpx.AsyncClient` per worker, created in `lifespan`. With
+  `--workers N` you get N pools and N× upstream sockets — size rate limits
+  accordingly. `--reload` pins the dev server to a single worker.
+- `routeTree.gen.ts` is generated by the TanStack Router plugin on first
+  `npm run dev`. `npm run typecheck` fails until it exists once.
+- Prod: drop `--reload`, add `--workers <cores>`, stop bind-mounting, and
+  `COPY` the source in the Dockerfile instead.

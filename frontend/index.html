@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>apets — AI gateway</title>
+    <meta name="theme-color" content="#0B0A0F" />
+    <meta name="color-scheme" content="dark light" />
+    <style>
+      /* Paint the right canvas before the bundle loads.
+         Mirrors the dark/light app backgrounds in src/theme/tokens.ts. */
+      html {
+        background: #0b0a0f;
+        color-scheme: dark;
+      }
+      @media (prefers-color-scheme: light) {
+        html {
+          background: #f8fafc;
+          color-scheme: light;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
