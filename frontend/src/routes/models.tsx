@@ -16,6 +16,7 @@ import type { UpstreamModel } from '@/api'
 import { workspacesRoutingModel } from '@/access'
 import { CAPABILITIES, capabilityLabel, orderedCapabilities } from '@/capabilities'
 import type { Model } from '@/mock'
+import { ModelTopologyView } from '@/routing/ModelTopology'
 import { useStore } from '@/store'
 import { useTheme } from '@/theme'
 
@@ -24,13 +25,22 @@ import { useTheme } from '@/theme'
  * here. Absent means "All"; an unknown id (e.g. a provider deleted elsewhere)
  * falls back to "All" rather than showing an empty table.
  */
-type ModelsSearch = { provider?: string }
+type ModelsSearch = {
+  provider?: string
+  view?: 'table' | 'topology'
+  workspace?: string
+}
 
 export const Route = createFileRoute('/models')({
   validateSearch: (search: Record<string, unknown>): ModelsSearch => ({
     provider:
       typeof search.provider === 'string' && search.provider.length > 0
         ? search.provider
+        : undefined,
+    view: search.view === 'topology' ? 'topology' : undefined,
+    workspace:
+      typeof search.workspace === 'string' && search.workspace.length > 0
+        ? search.workspace
         : undefined,
   }),
   component: Models,
@@ -694,14 +704,28 @@ function ModelFormModal({
 }
 
 function Models() {
-  const { models, providers, workspaces } = useStore()
+  const { models, providers, workspaces, routes, routeLive, scope } = useStore()
   const { colors } = useTheme()
   const [query, setQuery] = useState('')
   const [form, setForm] = useState<Model | 'new' | null>(null)
   const navigate = useNavigate()
-  const { provider: providerParam } = Route.useSearch()
+  const {
+    provider: providerParam,
+    view: viewParam,
+    workspace: workspaceParam,
+  } = Route.useSearch()
 
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
+  const workspaceById = new Map(workspaces.map((workspace) => [workspace.id, workspace]))
+  const defaultWorkspaceId =
+    workspaces.find((workspace) => workspace.isDefault)?.id ?? workspaces[0]?.id ?? ''
+  const view = viewParam === 'topology' ? 'topology' : 'table'
+  const topologyWorkspaceId =
+    workspaceParam && workspaceById.has(workspaceParam)
+      ? workspaceParam
+      : scope !== 'all' && workspaceById.has(scope)
+        ? scope
+        : defaultWorkspaceId
   // The URL is the source of truth so the filter survives reloads, back/forward
   // and links from the Providers page.
   const providerFilter = providerParam && providerById.has(providerParam) ? providerParam : 'all'
@@ -711,12 +735,38 @@ function Models() {
     filteredProvider !== null &&
     !models.some((model) => model.providerId === filteredProvider.id)
 
+  function navigateModels(next: {
+    provider?: string | null
+    view?: 'table' | 'topology' | null
+    workspace?: string | null
+  }) {
+    const provider =
+      next.provider === undefined
+        ? providerParam
+        : (next.provider ?? undefined)
+    const nextView =
+      next.view === undefined ? viewParam : (next.view ?? undefined)
+    const workspace =
+      next.workspace === undefined
+        ? workspaceParam
+        : (next.workspace ?? undefined)
+    const search: ModelsSearch = {}
+    if (provider && provider !== 'all') search.provider = provider
+    if (nextView === 'topology') search.view = 'topology'
+    if (workspace) search.workspace = workspace
+    void navigate({ to: '/models', search, replace: true })
+  }
+
   function setProviderFilter(next: string) {
-    void navigate({
-      to: '/models',
-      search: next === 'all' ? {} : { provider: next },
-      replace: true,
-    })
+    navigateModels({ provider: next === 'all' ? null : next })
+  }
+
+  function setView(next: 'table' | 'topology') {
+    navigateModels({ view: next === 'table' ? null : next })
+  }
+
+  function setTopologyWorkspace(next: string) {
+    navigateModels({ workspace: next })
   }
 
   const needle = query.trim().toLowerCase()
@@ -743,6 +793,26 @@ function Models() {
         title="Models"
         sub="One shared model catalog. Edit metadata here; enable providers and all or some of their models per workspace."
       >
+        <div className="seg view-toggle" role="tablist" aria-label="Models view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'table'}
+            className={`seg-item${view === 'table' ? ' is-active' : ''}`}
+            onClick={() => setView('table')}
+          >
+            Table
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'topology'}
+            className={`seg-item${view === 'topology' ? ' is-active' : ''}`}
+            onClick={() => setView('topology')}
+          >
+            Topology
+          </button>
+        </div>
         <button type="button" className="btn btn-primary" onClick={() => setForm('new')}>
           <PlusIcon size={15} />
           Add model
@@ -750,15 +820,34 @@ function Models() {
       </PageHeader>
 
       <div className="toolbar">
-        <div className="search">
-          <SearchIcon size={15} />
-          <input
-            className="input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search models…"
-            aria-label="Search models"
-          />
+        <div className="toolbar-filters">
+          {view === 'topology' ? (
+            <label className="topology-workspace">
+              <span>Workspace</span>
+              <select
+                className="input"
+                value={topologyWorkspaceId}
+                onChange={(event) => setTopologyWorkspace(event.target.value)}
+                aria-label="Topology workspace"
+              >
+                {workspaces.map((workspace) => (
+                  <option key={workspace.id} value={workspace.id}>
+                    {workspace.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <div className="search">
+            <SearchIcon size={15} />
+            <input
+              className="input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={view === 'topology' ? 'Search topology…' : 'Search models…'}
+              aria-label="Search models"
+            />
+          </div>
         </div>
         <div className="chips">
           <button
@@ -782,6 +871,22 @@ function Models() {
         </div>
       </div>
 
+      {view === 'topology' ? (
+        <ModelTopologyView
+          workspaceId={topologyWorkspaceId}
+          workspace={workspaceById.get(topologyWorkspaceId)}
+          routes={routes}
+          models={models}
+          providers={providers}
+          routeLive={routeLive}
+          providerFilter={providerFilter}
+          query={query}
+          onOpenModel={(model) => setForm(model)}
+          onOpenRoute={(routeId) => {
+            void navigate({ to: '/routes/$routeId', params: { routeId } })
+          }}
+        />
+      ) : (
       <Card className="table-card">
         <CardHead
           title="Model catalog"
@@ -897,6 +1002,7 @@ function Models() {
           </table>
         </div>
       </Card>
+      )}
 
       <ModelFormModal
         model={form}

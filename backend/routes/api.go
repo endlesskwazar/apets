@@ -51,6 +51,8 @@ func API(route *routing.Router, cfg *config.Config) {
 
 	route.Get("/routes", smartroutes.Index)
 	route.Post("/routes", smartroutes.Store)
+	route.Get("/routes/live", smartroutes.Live)
+	route.Get("/routes/attempts", smartroutes.Attempts)
 	route.Get("/routes/{route_id}", smartroutes.Show)
 	route.Patch("/routes/{route_id}", smartroutes.Update)
 	route.Delete("/routes/{route_id}", smartroutes.Destroy)

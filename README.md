@@ -98,7 +98,7 @@ Tables (all dialect-neutral — strings, ints, floats, booleans, dates, JSON):
 | `api_keys` | workspace-scoped client key: sha256 of the secret, mask, last use, counter |
 | `workspace_providers` / `workspace_models` | which catalog entries each workspace exposes directly |
 | `routes` | workspace-scoped name → ordered model chain, rules and cooldown |
-| `request_logs` | one row per proxied call: status, latency, TTFT, tokens, tok/s, cost |
+| `request_logs` | one row per proxied call: status, latency, TTFT, tokens, tok/s, cost, nullable `route_id` when a smart route resolved it |
 | `usage_daily` | per-day rollup the usage endpoints read |
 
 The workspace invariants from `src/store.tsx` are enforced by `services/`:
@@ -113,6 +113,9 @@ repoints workspace enablement and route targets in the same transaction.
 table and seeds the `default` workspace. Laravel records applied migrations in
 its own `migrations` table; the baseline detects a pre-existing schema
 (`providers` present) and leaves it alone, so an older database can be adopted.
+`0002_01_01_000000_add_route_id_to_request_logs.go` adds the nullable
+`request_logs.route_id` column and its `(route_id, created_at)` index;
+pre-existing rows stay valid with a null route id.
 
 The production entrypoint runs `./apets migrate --force` before serving, and
 the dev entrypoint runs `go run . migrate --force` before starting `air`; both
@@ -238,8 +241,10 @@ snake_case. Errors look like `{"error": "..."}`; validation failures add a
 | POST | `/api/keys` | create a key for a workspace — the only response carrying the secret |
 | GET/PATCH/DELETE | `/api/keys/{id}` | read / rename / revoke a key |
 | GET/POST | `/api/routes?workspaceId=` | list / create a smart route (names are unique per workspace) |
+| GET | `/api/routes/live?workspaceId=` | per-route runtime state and last-24h per-target counts |
+| GET | `/api/routes/attempts?workspaceId=&routeId=&limit=` | recent failed smart-route provider attempts |
 | GET/PATCH/DELETE | `/api/routes/{id}` | read / edit / remove |
-| GET | `/api/requests?workspaceId=&limit=` | recent proxied calls |
+| GET | `/api/requests?workspaceId=&limit=` | recent proxied calls (including nullable `routeId`) |
 | GET | `/api/usage?days=30` | summary, daily series, calendar, top models |
 | any | `/v1/{path}` | streaming pass-through for the default workspace |
 | any | `/{slug}/v1/{path}` | streaming pass-through for a named workspace |
@@ -403,7 +408,7 @@ curl -s -X POST localhost:8000/api/routes -H 'content-type: application/json' -d
 | `rules.requireCapabilities` | every target must have all of these capabilities |
 | `rules.minContext` | targets whose effective window is smaller are skipped |
 | `rules.targetContext` | per-target caps keyed by model id; the effective window is the smaller of this and the catalog context |
-| `cooldownSeconds` | after an availability failure (5xx, 408, 409, 425, 429, transport error) the target is parked this long; a context-overflow rejection never parks it |
+| `cooldownSeconds` | after an availability failure (5xx, 404, 408, 409, 425, 429, transport error) the target is parked this long; a context-overflow rejection never parks it |
 
 Resolution order: the body's `model` is matched against route names first, then
 against the catalog. A route name is local to its workspace, so
@@ -434,14 +439,55 @@ When every target in the chain is too small, the proxy answers `400` locally,
 naming the estimate and the largest effective context window in the chain,
 without contacting a provider. If the estimate said a target fits but its
 upstream still rejects the prompt for length, the proxy advances to the next
-target; that rejection reaches the client only when no later target serves the
-request.
+target. When no target serves the request — whether from rate limits, upstream
+errors, transport failures, or length rejections — the proxy answers `503` with
+`{"error": "route '<name>' has no available target"}`. Provider status, headers,
+and response bodies are never forwarded to clients for smart routes. Direct
+catalog-model calls remain a pass-through and still return the provider's
+response.
 
 Cooldowns and the round-robin cursor live in the worker process, so a restart
 forgets them; that is deliberate — they only exist to stop hammering a model
 that just failed. Only availability failures cool a target down. A context
 overflow says the request was wrong for that target, not that the target is
 unhealthy, so it stays eligible for the next request.
+
+Proxied request logs carry a nullable `routeId`: it is set when a smart route
+resolved the call (including an exhausted route or a route-local rejection) and
+stays `null` for direct model calls and rows written before the column existed.
+An exhausted route records one final request row with the apets `503` status.
+Every failed target attempt behind a smart route is recorded separately in
+`route_attempts` with its route, workspace, target model, provider, upstream
+status (`0` for transport failures), bounded error detail, latency, and time, so
+failed-over provider errors remain observable without inflating request or usage
+counts.
+
+`GET /api/routes/live?workspaceId=` returns the dashboard's live snapshot as an
+array of per-route objects:
+
+| Field | Meaning |
+|---|---|
+| `routeId` | smart route id |
+| `cooldowns` | target model id → RFC3339 expiry for targets currently cooling; empty when none |
+| `roundRobinNext` | target model id that starts the next rotation for `round_robin` routes; `null` for `failover` routes |
+| `targets` | target model id → `{served, errors}` for the last 24 hours, zero-filled for every configured target |
+| `updatedAt` | RFC3339 time the snapshot was built |
+
+The counts cover the last 24 hours. `served` comes from final `request_logs`
+rows attributed to the route with a status below 400, so a request that fails
+over from one target to another counts once on the serving target. `errors`
+counts failed target attempts from `route_attempts`, including attempts that
+were failed over from, so every provider failure behind the route is visible.
+Direct model traffic and rows older than 24 hours are excluded. Cooldowns and
+the round-robin cursor are read from the backend worker's in-process state, so
+a restart clears them and resets the cursor while the persisted 24-hour counts
+remain.
+
+`GET /api/routes/attempts?workspaceId=&routeId=&limit=` returns recent failed
+smart-route attempts newest first. Each entry carries `id`, `time`, `routeId`,
+`workspaceId`, `model`, `providerId`, `status` (`0` for transport failures),
+`error` (bounded provider detail), and `latencyMs`. The `workspaceId` and
+`routeId` filters are optional, and `limit` defaults to 50 (maximum 500).
 
 The frontend reaches the backend through Vite's `/api` proxy, so the browser
 only ever talks to :5173 and CORS is a non-issue in dev.
@@ -461,10 +507,10 @@ layer stays dialect-neutral, so the same code runs on PostgreSQL and SQLite.
 ## Front-end dashboard
 
 Routes: `/` overview, `/usage`, `/providers`, `/models`, `/routes`,
-`/workspaces`. `src/store.tsx` loads the catalog, workspaces, keys, routes,
-request log and the 30/365-day usage reports from the API on mount; every
-mutation calls the API and then refreshes, so the UI always reflects the
-database.
+`/routes/new`, `/routes/{id}`, `/workspaces`. `src/store.tsx` loads the catalog,
+workspaces, keys, routes, live route snapshot, request log and the 30/365-day
+usage reports from the API on mount; every mutation calls the API and then
+refreshes, so the UI always reflects the database.
 Failures surface as an error toast, and an unreachable API shows a retry
 banner. `src/api.ts` is the only module that talks HTTP; `src/mock.ts` is now
 just the wire types. ISO timestamps (`createdAt`, request `time`) are formatted
@@ -512,10 +558,54 @@ Catalog vs workspace model (mirrored in the types in `src/mock.ts`):
   helpers (`workspacesWithProvider`, `workspacesRoutingModel`, …) used by the
   tables.
 - **Smart routes are local** — `SmartRoute.workspaceId` is required, route
-  names only need to be unique inside a workspace, and the route form offers
+  names only need to be unique inside a workspace, and the route builder offers
   every catalog model: a workspace can route to a model it has not enabled,
   it just cannot call that model directly. Targets that are not enabled are
   marked *route-only*. The `/routes` filter follows the workspace scope.
+- **Visual route builder** — `/routes/new` and `/routes/{id}` open a
+  canvas-first full-page React Flow builder: the route node sits on the left
+  and its ordered targets fan out on the right. The global rail stays under
+  the operator's control and is never auto-collapsed by the builder, the route
+  title is editable inline beside the Routing breadcrumb, and the workspace
+  appears as a badge next to it (new routes can choose a workspace; existing
+  routes cannot move). Route settings (strategy, capability rules, minimum context, cooldown)
+  live in a compact strip above the canvas, with helper copy in `?` tooltips.
+  Open the searchable model picker from the canvas *Add target* button, the
+  `+` control on the route node, or Cmd/Ctrl+K; it filters by provider,
+  excludes existing targets, marks route-only models, ignores duplicates and
+  enforces the 10-target cap. Drag target nodes up or down to reorder priority,
+  or use the inspector / node arrows as an accessible fallback. Selecting a
+  target opens a floating inspector drawer with its metadata, effective
+  context, route-only and excluded-by-rules notes, context cap input (`7k`,
+  `1m` or blank for the catalog window), move/remove controls, and recent
+  provider errors; selecting the route node shows a compact summary. The
+  builder route node summarizes strategy, cooldown, and target count, while
+  target cards show 24h traffic once and omit the muted slug when it matches
+  the title. Saving calls the same route API and returns to `/routes`. Invalid
+  names, duplicate names, invalid context caps or cooldowns, empty or
+  over-limit chains block saving with a visible reason.
+- **Live routing overlay** — route list items, builder nodes/edges and the
+  Models topology read `routeLive` from the store (refreshed with the normal
+  5-second visible-tab polling). Each target shows its last-24h served and
+  final-error counts (zero counts are shown rather than hiding the target) and
+  an active cooldown countdown; a round-robin route shows its next starting
+  target, while failover routes show no cursor. In the route builder, per-target
+  traffic counts appear once on the target card and are not repeated on the
+  route node or priority edge; the Models topology keeps its per-target edge
+  counts and aggregate model counts. Countdowns tick from a shared local
+  1-second clock and disappear when they reach zero without waiting for a
+  reload. Disabled routes stay visible but muted. If a live refresh fails, the
+  store keeps the last successful snapshot; route CRUD keeps working.
+- **Model topology** — `/models` has a `Table | Topology` toggle stored in the
+  URL search params (`?view=topology`), so the choice survives reloads. The
+  topology is workspace-scoped with its own workspace selector (defaulting to
+  the current global workspace scope or the default workspace). It shows the
+  selected workspace's routes on the left and provider-grouped model nodes on
+  the right, with one shared node per model and numbered priority edges. The
+  search box and provider chips filter both routes and models; selecting a node
+  highlights its connections and dims the rest. Double-click a route node (or
+  use its *Open* button) to edit it in the builder; double-click a model node
+  (or use *Edit model*) to open the model edit dialog.
 - **Keys are local too** — *Keys* on a workspace card opens its credentials.
   The secret is shown once in the dialog (with copy and the exact
   `Authorization` header); after closing it only the mask, creation date, last

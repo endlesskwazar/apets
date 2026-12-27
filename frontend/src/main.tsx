@@ -1,4 +1,5 @@
 import '@fontsource-variable/inter'
+import '@xyflow/react/dist/style.css'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'

@@ -16,6 +16,8 @@ import type {
   Model,
   Provider,
   RequestLog,
+  RouteAttempt,
+  RouteLive,
   RouteRules,
   RouteStrategy,
   SmartRoute,
@@ -69,6 +71,10 @@ type StoreValue = {
   providers: Provider[]
   models: Model[]
   routes: SmartRoute[]
+  /** Runtime cooldowns, round-robin cursors and last-24h counts, keyed by route id. */
+  routeLive: Record<string, RouteLive>
+  /** Recent failed upstream attempts behind smart routes, newest first. */
+  routeAttempts: RouteAttempt[]
   /** Proxy credentials, each scoped to one workspace. */
   keys: ApiKey[]
   requests: RequestLog[]
@@ -130,6 +136,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [providers, setProviders] = useState<Provider[]>([])
   const [models, setModels] = useState<Model[]>([])
   const [routes, setRoutes] = useState<SmartRoute[]>([])
+  const [routeLive, setRouteLive] = useState<Record<string, RouteLive>>({})
+  const [routeAttempts, setRouteAttempts] = useState<RouteAttempt[]>([])
   const [keys, setKeys] = useState<ApiKey[]>([])
   const [requests, setRequests] = useState<RequestLog[]>([])
   const [usage, setUsage] = useState<UsageReport | null>(null)
@@ -157,6 +165,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       nextRequests,
       report,
       year,
+      nextLive,
+      nextAttempts,
     ] = await Promise.all([
       api.workspaces.list(),
       api.providers.list(),
@@ -166,6 +176,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       api.requests.list(100),
       api.usage.report(30),
       api.usage.report(365),
+      // Live state is optional: a transient failure keeps the last snapshot
+      // instead of breaking the rest of the store refresh.
+      api.routes.live().catch(() => null),
+      api.routes.attempts().catch(() => null),
     ])
 
     setWorkspaces(nextWorkspaces)
@@ -176,6 +190,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setRequests(nextRequests)
     setUsage(report)
     setCalendar(year.calendar)
+    if (nextLive) {
+      setRouteLive(
+        Object.fromEntries(nextLive.map((item) => [item.routeId, item])),
+      )
+    }
+    if (nextAttempts) setRouteAttempts(nextAttempts)
   }, [])
 
   const reload = useCallback(async () => {
@@ -420,6 +440,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       providers,
       models,
       routes,
+      routeLive,
+      routeAttempts,
       keys,
       requests,
       usage,
@@ -455,6 +477,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       providers,
       models,
       routes,
+      routeLive,
+      routeAttempts,
       keys,
       requests,
       usage,

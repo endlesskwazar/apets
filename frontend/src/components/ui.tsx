@@ -451,6 +451,140 @@ export function Field({
   )
 }
 
+export type PopoverCloseReason = 'escape' | 'outside'
+
+/**
+ * Non-modal floating panel used by contextual builder controls. The caller
+ * owns the trigger (with aria-expanded/aria-controls) and focus placement;
+ * this handles Escape, outside-pointer dismissal and cleanup.
+ */
+export function Popover({
+  id,
+  open,
+  onClose,
+  triggerRef,
+  className = '',
+  label,
+  children,
+}: {
+  id: string
+  open: boolean
+  onClose: (reason: PopoverCloseReason) => void
+  triggerRef: { current: HTMLElement | null }
+  className?: string
+  label: string
+  children: ReactNode
+}) {
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose('escape')
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (panelRef.current?.contains(target)) return
+      if (triggerRef.current?.contains(target)) return
+      onClose('outside')
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [onClose, open, triggerRef])
+
+  if (!open) return null
+
+  return (
+    <div
+      ref={panelRef}
+      id={id}
+      role="dialog"
+      aria-label={label}
+      className={`popover ${className}`.trim()}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** Small keyboard/touch-accessible helper tooltip triggered by a `?` button. */
+export function InfoTip({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const wrapRef = useRef<HTMLSpanElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setOpen(false)
+      buttonRef.current?.focus()
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapRef.current?.contains(event.target as Node)) return
+      setOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [open])
+
+  return (
+    <span
+      ref={wrapRef}
+      className="info-tip"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        className="info-tip-btn"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen((value) => !value)
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={(event) => {
+          if (!wrapRef.current?.contains(event.relatedTarget as Node | null)) {
+            setOpen(false)
+          }
+        }}
+      >
+        ?
+      </button>
+      {open ? (
+        <span id={id} role="tooltip" className="info-tip-pop">
+          {children}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
 export function Toast() {
   const { toast } = useStore()
   if (!toast) return null

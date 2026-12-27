@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/routestate"
 )
 
 var hopByHop = map[string]struct{}{
@@ -33,6 +34,7 @@ var hopByHop = map[string]struct{}{
 }
 
 var retryableStatus = map[int]struct{}{
+	404: {},
 	408: {},
 	409: {},
 	425: {},
@@ -118,6 +120,7 @@ func Handle(r *web.Request) *web.Response {
 	var allTooSmall bool
 
 	if route != nil {
+		routeID = route.ID
 		catalog, err := modelsByID(r, route.Targets.V)
 		if err != nil {
 			return web.Fail(err)
@@ -130,6 +133,7 @@ func Handle(r *web.Request) *web.Response {
 					promptTokens+outputTokens, route.Name, largestContext)), recordInput{
 					workspaceID: workspaceID,
 					modelID:     route.Name,
+					routeID:     routeID,
 					keyID:       keyID,
 				})
 			}
@@ -137,10 +141,10 @@ func Handle(r *web.Request) *web.Response {
 				"route "+quote(route.Name)+" has no usable target (rules, missing models or missing provider keys)"), recordInput{
 				workspaceID: workspaceID,
 				modelID:     route.Name,
+				routeID:     routeID,
 				keyID:       keyID,
 			})
 		}
-		routeID = route.ID
 		routeName = route.Name
 		cooldownSeconds = route.CooldownSeconds
 	} else {
@@ -232,11 +236,21 @@ func Handle(r *web.Request) *web.Response {
 			client = client.Body(payload, r.Header.Get("content-type"))
 		}
 
+		attemptStarted := time.Now()
 		upstream, err := client.Stream(r, r.Method, upstreamURL)
 		if err != nil {
 			log.Printf("proxy: route %q target %q transport error: %v", routeName, candidate.modelID, err)
 			if routeID != "" {
-				coolDown(routeID, candidate.modelID, cooldownSeconds)
+				recordAttempt(r, attemptInput{
+					routeID:     routeID,
+					workspaceID: workspaceID,
+					modelID:     candidate.modelID,
+					providerID:  candidate.provider.ID,
+					status:      0,
+					detail:      err.Error(),
+					latencyMs:   int(time.Since(attemptStarted).Milliseconds()),
+				})
+				routestate.CoolDown(routeID, candidate.modelID, cooldownSeconds)
 			}
 			lastError = errorJSON(502, err.Error())
 			continue
@@ -251,8 +265,19 @@ func Handle(r *web.Request) *web.Response {
 			overflow := contextOverflow(upstream.StatusCode, raw)
 			log.Printf("proxy: route %q target %q rejected %d overflow=%v: %s",
 				routeName, candidate.modelID, upstream.StatusCode, overflow, truncate(string(raw), 200))
-			if routeID != "" && retryable(upstream.StatusCode) {
-				coolDown(routeID, candidate.modelID, cooldownSeconds)
+			if routeID != "" {
+				recordAttempt(r, attemptInput{
+					routeID:     routeID,
+					workspaceID: workspaceID,
+					modelID:     candidate.modelID,
+					providerID:  candidate.provider.ID,
+					status:      upstream.StatusCode,
+					detail:      string(raw),
+					latencyMs:   int(time.Since(attemptStarted).Milliseconds()),
+				})
+				if retryable(upstream.StatusCode) {
+					routestate.CoolDown(routeID, candidate.modelID, cooldownSeconds)
+				}
 			}
 			lastError = &web.Response{
 				Status: upstream.StatusCode,
@@ -260,13 +285,17 @@ func Handle(r *web.Request) *web.Response {
 				Body:   raw,
 			}
 			if (!overflow && !retryable(upstream.StatusCode)) || index == len(attempts)-1 {
+				response := lastError
+				if routeID != "" {
+					response = errorJSON(503, fmt.Sprintf("route %s has no available target", quote(routeName)))
+				}
 				_ = record(r, recordInput{
 					providerID:  candidate.provider.ID,
 					workspaceID: workspaceID,
 					modelID:     candidate.modelID,
 					routeID:     routeID,
 					keyID:       keyID,
-					status:      upstream.StatusCode,
+					status:      response.Status,
 					latencyMs:   int(time.Since(started).Milliseconds()),
 					inputPrice:  candidate.inputPrice,
 					outputPrice: candidate.outputPrice,
@@ -274,14 +303,14 @@ func Handle(r *web.Request) *web.Response {
 					served:      true,
 				})
 
-				return lastError
+				return response
 			}
 
 			continue
 		}
 
 		if routeID != "" {
-			clearCooldown(routeID, candidate.modelID)
+			routestate.Clear(routeID, candidate.modelID)
 		}
 
 		contentType := upstream.Header.Get("Content-Type")
@@ -379,12 +408,17 @@ func Handle(r *web.Request) *web.Response {
 	}
 
 	last := attempts[len(attempts)-1]
+	finalStatus := 502
+	if routeID != "" {
+		finalStatus = 503
+	}
 	_ = record(r, recordInput{
 		providerID:  last.provider.ID,
 		workspaceID: workspaceID,
 		modelID:     last.modelID,
+		routeID:     routeID,
 		keyID:       keyID,
-		status:      502,
+		status:      finalStatus,
 		latencyMs:   int(time.Since(started).Milliseconds()),
 		inputPrice:  last.inputPrice,
 		outputPrice: last.outputPrice,
@@ -392,6 +426,9 @@ func Handle(r *web.Request) *web.Response {
 		served:      true,
 	})
 
+	if routeID != "" {
+		return errorJSON(503, fmt.Sprintf("route %s has no available target", quote(routeName)))
+	}
 	if lastError != nil {
 		return lastError
 	}

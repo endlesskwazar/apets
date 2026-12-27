@@ -72,6 +72,41 @@ export type SmartRoute = {
   requests24h: number
 }
 
+/** Last-24-hour outcomes for one route target. */
+export type RouteTargetLive = {
+  served: number
+  errors: number
+}
+
+/** Runtime and recent-traffic snapshot for one smart route. */
+export type RouteLive = {
+  routeId: string
+  /** Target model id → RFC 3339 cooldown expiry; empty when none are cooling. */
+  cooldowns: Record<string, string>
+  /** Target model id that starts the next round-robin rotation; null for failover. */
+  roundRobinNext: string | null
+  /** Configured target model id → last-24h served/failed-attempt counts. */
+  targets: Record<string, RouteTargetLive>
+  /** RFC 3339 time the snapshot was built. */
+  updatedAt: string
+}
+
+/** One failed upstream attempt behind a smart route. */
+export type RouteAttempt = {
+  id: string
+  /** ISO 8601. */
+  time: string
+  routeId: string
+  workspaceId: string
+  model: string
+  providerId: string
+  /** Upstream HTTP status, or 0 for a transport failure. */
+  status: number
+  /** Bounded provider error detail, never returned to proxy clients. */
+  error: string
+  latencyMs: number
+}
+
 /**
  * A client credential for the proxy, scoped to one workspace. The secret is
  * only ever present on the creation response; the API returns a mask after
@@ -107,4 +142,6 @@ export type RequestLog = {
   /** Completion tokens per second over the generation window. */
   tokensPerSec: number
   workspaceId: string
+  /** Smart route that resolved the call, or null for a direct model call. */
+  routeId?: string | null
 }

@@ -1,3 +1,5 @@
+import type { RouteStrategy } from './mock'
+
 export function slugify(value: string): string {
   return value
     .toLowerCase()
@@ -5,6 +7,19 @@ export function slugify(value: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 32)
+}
+
+/** 8192 → "8K", 1_000_000 → "1M", unknown/0 → "—". */
+export function formatContext(value: number): string {
+  return value <= 0
+    ? '—'
+    : value >= 1_000_000
+      ? `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+      : `${Math.round(value / 1000)}K`
+}
+
+export function strategyLabel(strategy: RouteStrategy): string {
+  return strategy === 'round_robin' ? 'Round robin' : 'Failover'
 }
 
 /** 12_847 → "12.8k", 8_400_000 → "8.4M". */

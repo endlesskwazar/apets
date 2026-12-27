@@ -1,4 +1,4 @@
-import { Link, Outlet, createRootRoute } from '@tanstack/react-router'
+import { Link, Outlet, createRootRoute, useRouterState } from '@tanstack/react-router'
 import { useCallback, useState } from 'react'
 
 import {
@@ -112,14 +112,20 @@ function ApiBanner() {
 }
 
 function RootLayout() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const builderActive = /^\/routes\/[^/]+\/?$/.test(pathname)
   const { collapsed, toggle } = useRailCollapsed()
 
   return (
     <StoreProvider>
-      <div className={`app${collapsed ? ' rail-collapsed' : ''}`}>
+      <div
+        className={`app${collapsed ? ' rail-collapsed' : ''}${
+          builderActive ? ' builder-mode' : ''
+        }`}
+      >
         <Rail collapsed={collapsed} onToggle={toggle} />
         <main className="main">
-          <div className="page">
+          <div className={`page${builderActive ? ' page-builder' : ''}`}>
             <ApiBanner />
             <Outlet />
           </div>

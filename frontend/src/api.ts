@@ -9,6 +9,8 @@ import type {
   Model,
   Provider,
   RequestLog,
+  RouteAttempt,
+  RouteLive,
   RouteRules,
   RouteStrategy,
   SmartRoute,
@@ -236,6 +238,16 @@ export const api = {
     update: (id: string, patch: RoutePatch) =>
       call<SmartRoute>(`/api/routes/${seg(id)}`, { method: 'PATCH', body: patch }),
     remove: (id: string) => call<void>(`/api/routes/${seg(id)}`, { method: 'DELETE' }),
+    live: (workspaceId?: string) =>
+      call<RouteLive[]>(
+        `/api/routes/live${workspaceId ? `?workspaceId=${seg(workspaceId)}` : ''}`,
+      ),
+    attempts: (workspaceId?: string, routeId?: string, limit = 200) => {
+      const params = new URLSearchParams({ limit: String(limit) })
+      if (workspaceId) params.set('workspaceId', workspaceId)
+      if (routeId) params.set('routeId', routeId)
+      return call<RouteAttempt[]>(`/api/routes/attempts?${params.toString()}`)
+    },
   },
   requests: {
     list: (limit = 100) => call<RequestLog[]>(`/api/requests?limit=${limit}`),

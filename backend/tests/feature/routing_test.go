@@ -213,6 +213,117 @@ func TestRateLimitedTargetIsCooledDown(t *testing.T) {
 	}
 }
 
+func TestUpstreamNotFoundFailsOverAndCoolsDown(t *testing.T) {
+	client := tests.New(t)
+
+	missing := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusNotFound,
+			`{"error":{"message":"Provider returned error","code":404}}`)
+	})
+	fallback := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	missingProvider := createStubProvider(t, client, "Missing Provider", missing.server.URL+"/v1")
+	fallbackProvider := createStubProvider(t, client, "Fallback Provider", fallback.server.URL+"/v1")
+	createRoutedModel(t, client, missingProvider, "missing-model", 100000)
+	createRoutedModel(t, client, fallbackProvider, "fallback-model", 100000)
+	createTestRoute(t, client, "not-found-route", "missing-model", "fallback-model")
+
+	client.PostJSON("/v1/chat/completions", chatRequest("not-found-route")).AssertOK()
+	client.PostJSON("/v1/chat/completions", chatRequest("not-found-route")).AssertOK()
+
+	if got := missing.calls.Load(); got != 1 {
+		t.Fatalf("missing target calls = %d, want 1 (404 must cool it down)", got)
+	}
+	if got := fallback.calls.Load(); got != 2 {
+		t.Fatalf("fallback target calls = %d, want 2", got)
+	}
+}
+
+func TestUnknownModelNotFoundDoesNotCallUpstream(t *testing.T) {
+	client := tests.New(t)
+
+	upstream := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	provider := createStubProvider(t, client, "Known Provider", upstream.server.URL+"/v1")
+	createRoutedModel(t, client, provider, "known-model", 100000)
+
+	client.PostJSON("/v1/chat/completions", chatRequest("missing-model")).AssertNotFound()
+
+	if got := upstream.calls.Load(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0 for an unknown model", got)
+	}
+}
+
+func TestSmartRouteExhaustionReturnsOwnedError(t *testing.T) {
+	client := tests.New(t)
+
+	first := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		w.Header().Set("X-Provider-Trace", "first-provider-header")
+		writeJSON(w, http.StatusTooManyRequests,
+			`{"error":{"message":"first-provider-secret-rate-limit"}}`)
+	})
+	second := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		w.Header().Set("X-Provider-Trace", "second-provider-header")
+		writeJSON(w, http.StatusBadGateway,
+			`{"error":{"message":"second-provider-secret-payload"}}`)
+	})
+	firstProvider := createStubProvider(t, client, "Exhausted First", first.server.URL+"/v1")
+	secondProvider := createStubProvider(t, client, "Exhausted Second", second.server.URL+"/v1")
+	createRoutedModel(t, client, firstProvider, "exhausted-first", 100000)
+	createRoutedModel(t, client, secondProvider, "exhausted-second", 100000)
+	createTestRoute(t, client, "exhausted-route", "exhausted-first", "exhausted-second")
+
+	response := client.PostJSON("/v1/chat/completions", chatRequest("exhausted-route")).
+		AssertServiceUnavailable()
+	if !strings.Contains(response.Body, "exhausted-route") ||
+		!strings.Contains(response.Body, "no available target") {
+		t.Fatalf("exhaustion body = %s", response.Body)
+	}
+	for _, leaked := range []string{
+		"first-provider-secret-rate-limit",
+		"second-provider-secret-payload",
+		"first-provider-header",
+		"second-provider-header",
+	} {
+		if strings.Contains(response.Body, leaked) {
+			t.Fatalf("exhaustion body leaked %q: %s", leaked, response.Body)
+		}
+	}
+	response.AssertHeaderMissing("X-Provider-Trace")
+	if first.calls.Load() != 1 || second.calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d/%d, want 1/1", first.calls.Load(), second.calls.Load())
+	}
+}
+
+func TestDirectModelNotFoundReturnsUpstreamResponse(t *testing.T) {
+	client := tests.New(t)
+
+	missing := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusNotFound, `{"error":{"message":"model not found"}}`)
+	})
+	other := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	missingProvider := createStubProvider(t, client, "Direct Missing Provider", missing.server.URL+"/v1")
+	otherProvider := createStubProvider(t, client, "Other Provider", other.server.URL+"/v1")
+	createRoutedModel(t, client, missingProvider, "direct-missing", 100000)
+	createRoutedModel(t, client, otherProvider, "other-model", 100000)
+
+	response := client.PostJSON("/v1/chat/completions", chatRequest("direct-missing")).AssertNotFound()
+	if !strings.Contains(response.Body, "model not found") {
+		t.Fatalf("direct 404 body = %s", response.Body)
+	}
+	if got := missing.calls.Load(); got != 1 {
+		t.Fatalf("direct target calls = %d, want 1", got)
+	}
+	if got := other.calls.Load(); got != 0 {
+		t.Fatalf("other target calls = %d, want 0 for a direct call", got)
+	}
+}
+
 func TestRouteTargetCapSkipsModelBelowItsCatalogWindow(t *testing.T) {
 	client := tests.New(t)
 

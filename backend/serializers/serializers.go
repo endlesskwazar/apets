@@ -192,6 +192,21 @@ func RouteJSON(route models.SmartRoute) Route {
 	}
 }
 
+// RouteTargetLive is the last-24-hour outcome count for one route target.
+type RouteTargetLive struct {
+	Served int64 `json:"served"`
+	Errors int64 `json:"errors"`
+}
+
+// RouteLive is the runtime and recent-traffic snapshot for one smart route.
+type RouteLive struct {
+	RouteID        string                     `json:"routeId"`
+	Cooldowns      map[string]string          `json:"cooldowns"`
+	RoundRobinNext *string                    `json:"roundRobinNext"`
+	Targets        map[string]RouteTargetLive `json:"targets"`
+	UpdatedAt      string                     `json:"updatedAt"`
+}
+
 // RequestLog is one proxied call as the dashboard sees it.
 type RequestLog struct {
 	ID           string  `json:"id"`
@@ -204,6 +219,7 @@ type RequestLog struct {
 	Tokens       int64   `json:"tokens"`
 	TokensPerSec float64 `json:"tokensPerSec"`
 	WorkspaceID  string  `json:"workspaceId"`
+	RouteID      *string `json:"routeId"`
 }
 
 func RequestLogJSON(request models.RequestLog) RequestLog {
@@ -218,6 +234,34 @@ func RequestLogJSON(request models.RequestLog) RequestLog {
 		Tokens:       request.Tokens,
 		TokensPerSec: round2(request.TokensPerSec),
 		WorkspaceID:  request.WorkspaceID,
+		RouteID:      request.RouteID,
+	}
+}
+
+// RouteAttempt is one failed smart-route target attempt as the dashboard sees it.
+type RouteAttempt struct {
+	ID          string `json:"id"`
+	Time        string `json:"time"`
+	RouteID     string `json:"routeId"`
+	WorkspaceID string `json:"workspaceId"`
+	Model       string `json:"model"`
+	ProviderID  string `json:"providerId"`
+	Status      int64  `json:"status"`
+	Error       string `json:"error"`
+	LatencyMs   int64  `json:"latencyMs"`
+}
+
+func RouteAttemptJSON(attempt models.RouteAttempt) RouteAttempt {
+	return RouteAttempt{
+		ID:          attempt.ID,
+		Time:        iso(attempt.CreatedAt),
+		RouteID:     attempt.RouteID,
+		WorkspaceID: attempt.WorkspaceID,
+		Model:       attempt.ModelID,
+		ProviderID:  attempt.ProviderID,
+		Status:      attempt.Status,
+		Error:       attempt.Error,
+		LatencyMs:   attempt.LatencyMs,
 	}
 }
 

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"go.laravel.com/date"
@@ -49,11 +50,18 @@ func record(ctx context.Context, in recordInput) error {
 	tokensPerSec := max(0.0, in.tokensPerSec)
 	day := date.Of(time.Now().UTC())
 
+	var routeID *string
+	if in.routeID != "" {
+		value := truncate(in.routeID, 32)
+		routeID = &value
+	}
+
 	entry := models.RequestLog{
 		ID:           services.NewID(),
 		ModelID:      truncate(in.modelID, 128),
 		ProviderID:   in.providerID,
 		WorkspaceID:  in.workspaceID,
+		RouteID:      routeID,
 		Status:       int64(in.status),
 		LatencyMs:    int64(in.latencyMs),
 		FirstTokenMs: int64(firstTokenMs),
@@ -147,6 +155,35 @@ func record(ctx context.Context, in recordInput) error {
 
 		return nil
 	})
+}
+
+type attemptInput struct {
+	routeID     string
+	workspaceID string
+	modelID     string
+	providerID  string
+	status      int
+	detail      string
+	latencyMs   int
+}
+
+// recordAttempt persists one failed smart-route attempt. Persistence failures
+// are logged and never interrupt failover or the client response.
+func recordAttempt(ctx context.Context, in attemptInput) {
+	entry := models.RouteAttempt{
+		ID:          services.NewID(),
+		CreatedAt:   time.Now().UTC(),
+		RouteID:     truncate(in.routeID, 32),
+		WorkspaceID: in.workspaceID,
+		ModelID:     truncate(in.modelID, 128),
+		ProviderID:  in.providerID,
+		Status:      int64(in.status),
+		Error:       truncate(in.detail, 1000),
+		LatencyMs:   int64(max(0, in.latencyMs)),
+	}
+	if err := model.Create(ctx, &entry); err != nil {
+		log.Printf("proxy: route %q target %q attempt record failed: %v", in.routeID, in.modelID, err)
+	}
 }
 
 // reject answers without reaching an upstream, and still logs the call.

@@ -2,18 +2,15 @@ package proxy
 
 import (
 	"testing"
-	"time"
 
 	"go.laravel.com/db"
 
 	"app/models"
+	"app/routestate"
 )
 
 func resetRoutingState() {
-	routingMu.Lock()
-	cooldowns = map[string]time.Time{}
-	roundRobin = map[string]int{}
-	routingMu.Unlock()
+	routestate.Reset()
 }
 
 func routedModel(id string, context int64) models.Model {
@@ -113,7 +110,7 @@ func TestPlanFiltersForFitAndCooldownTogether(t *testing.T) {
 		"healthy": routedModel("healthy", 32768),
 	}
 	route := routedRoute("mixed-route", "small", "cooling", "healthy")
-	coolDown(route.ID, "cooling", 60)
+	routestate.CoolDown(route.ID, "cooling", 60)
 
 	attempts, _, _ := plan(route, catalog, 12000)
 	if got := attemptModels(attempts); len(got) != 1 || got[0] != "healthy" {

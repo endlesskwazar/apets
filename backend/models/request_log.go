@@ -15,6 +15,7 @@ type RequestLog struct {
 	ModelID      string    `json:"model" db:"model"`
 	ProviderID   string    `json:"provider_id" db:"provider_id"`
 	WorkspaceID  string    `json:"workspace_id" db:"workspace_id"`
+	RouteID      *string   `json:"route_id" db:"route_id"`
 	Status       int64     `json:"status" db:"status"`
 	LatencyMs    int64     `json:"latency_ms" db:"latency_ms"`
 	FirstTokenMs int64     `json:"first_token_ms" db:"first_token_ms"`

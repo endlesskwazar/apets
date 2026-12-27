@@ -1,10 +1,8 @@
 package proxy
 
 import (
-	"sync"
-	"time"
-
 	"app/models"
+	"app/routestate"
 )
 
 type attempt struct {
@@ -13,53 +11,6 @@ type attempt struct {
 	inputPrice  float64
 	outputPrice float64
 	cachedPrice float64
-}
-
-// Cooldowns and the round-robin cursor live in this process on purpose: a
-// second worker starts with a clean slate, which is fine for skipping a model
-// that just failed.
-var (
-	routingMu  sync.Mutex
-	cooldowns  = map[string]time.Time{}
-	roundRobin = map[string]int{}
-)
-
-func cooldownKey(routeID, modelID string) string {
-	return routeID + "\x00" + modelID
-}
-
-func cooling(routeID, modelID string) bool {
-	routingMu.Lock()
-	defer routingMu.Unlock()
-
-	key := cooldownKey(routeID, modelID)
-	until, ok := cooldowns[key]
-	if !ok {
-		return false
-	}
-	if !until.After(time.Now()) {
-		delete(cooldowns, key)
-
-		return false
-	}
-
-	return true
-}
-
-func coolDown(routeID, modelID string, seconds int64) {
-	if seconds <= 0 {
-		return
-	}
-
-	routingMu.Lock()
-	cooldowns[cooldownKey(routeID, modelID)] = time.Now().Add(time.Duration(seconds) * time.Second)
-	routingMu.Unlock()
-}
-
-func clearCooldown(routeID, modelID string) {
-	routingMu.Lock()
-	delete(cooldowns, cooldownKey(routeID, modelID))
-	routingMu.Unlock()
 }
 
 // plan returns the ordered targets after rules, round-robin, cooldowns and
@@ -124,17 +75,14 @@ func plan(route models.SmartRoute, catalog map[string]models.Model, footprint in
 	chain = fits
 
 	if route.Strategy == "round_robin" && len(chain) > 1 {
-		routingMu.Lock()
-		offset := roundRobin[route.ID] % len(chain)
-		roundRobin[route.ID] = offset + 1
-		routingMu.Unlock()
+		offset := routestate.Advance(route.ID, len(chain))
 
 		chain = append(chain[offset:], chain[:offset]...)
 	}
 
 	fresh := make([]models.Model, 0, len(chain))
 	for _, item := range chain {
-		if !cooling(route.ID, item.ID) {
+		if !routestate.Cooling(route.ID, item.ID) {
 			fresh = append(fresh, item)
 		}
 	}

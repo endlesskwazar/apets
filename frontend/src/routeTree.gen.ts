@@ -15,6 +15,9 @@ import { Route as ProvidersRouteImport } from './routes/providers'
 import { Route as RoutesRouteImport } from './routes/routes'
 import { Route as UsageRouteImport } from './routes/usage'
 import { Route as WorkspacesRouteImport } from './routes/workspaces'
+import { Route as RoutesIndexRouteImport } from './routes/routes.index'
+import { Route as RoutesRouteIdRouteImport } from './routes/routes.$routeId'
+import { Route as RoutesNewRouteImport } from './routes/routes.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,38 +49,77 @@ const WorkspacesRoute = WorkspacesRouteImport.update({
   path: '/workspaces',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RoutesIndexRoute = RoutesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => RoutesRoute,
+} as any)
+const RoutesRouteIdRoute = RoutesRouteIdRouteImport.update({
+  id: '/$routeId',
+  path: '/$routeId',
+  getParentRoute: () => RoutesRoute,
+} as any)
+const RoutesNewRoute = RoutesNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => RoutesRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/models': typeof ModelsRoute
   '/providers': typeof ProvidersRoute
-  '/routes': typeof RoutesRoute
+  '/routes': typeof RoutesRouteWithChildren
   '/usage': typeof UsageRoute
   '/workspaces': typeof WorkspacesRoute
+  '/routes/$routeId': typeof RoutesRouteIdRoute
+  '/routes/new': typeof RoutesNewRoute
+  '/routes/': typeof RoutesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/models': typeof ModelsRoute
   '/providers': typeof ProvidersRoute
-  '/routes': typeof RoutesRoute
   '/usage': typeof UsageRoute
   '/workspaces': typeof WorkspacesRoute
+  '/routes/$routeId': typeof RoutesRouteIdRoute
+  '/routes/new': typeof RoutesNewRoute
+  '/routes': typeof RoutesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/models': typeof ModelsRoute
   '/providers': typeof ProvidersRoute
-  '/routes': typeof RoutesRoute
+  '/routes': typeof RoutesRouteWithChildren
   '/usage': typeof UsageRoute
   '/workspaces': typeof WorkspacesRoute
+  '/routes/$routeId': typeof RoutesRouteIdRoute
+  '/routes/new': typeof RoutesNewRoute
+  '/routes/': typeof RoutesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/models' | '/providers' | '/routes' | '/usage' | '/workspaces'
+    | '/'
+    | '/models'
+    | '/providers'
+    | '/routes'
+    | '/usage'
+    | '/workspaces'
+    | '/routes/$routeId'
+    | '/routes/new'
+    | '/routes/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/models' | '/providers' | '/routes' | '/usage' | '/workspaces'
+  to:
+    | '/'
+    | '/models'
+    | '/providers'
+    | '/usage'
+    | '/workspaces'
+    | '/routes/$routeId'
+    | '/routes/new'
+    | '/routes'
   id:
     | '__root__'
     | '/'
@@ -86,13 +128,16 @@ export interface FileRouteTypes {
     | '/routes'
     | '/usage'
     | '/workspaces'
+    | '/routes/$routeId'
+    | '/routes/new'
+    | '/routes/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ModelsRoute: typeof ModelsRoute
   ProvidersRoute: typeof ProvidersRoute
-  RoutesRoute: typeof RoutesRoute
+  RoutesRoute: typeof RoutesRouteWithChildren
   UsageRoute: typeof UsageRoute
   WorkspacesRoute: typeof WorkspacesRoute
 }
@@ -141,14 +186,50 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/routes/': {
+      id: '/routes/'
+      path: '/'
+      fullPath: '/routes/'
+      preLoaderRoute: typeof RoutesIndexRouteImport
+      parentRoute: typeof RoutesRoute
+    }
+    '/routes/$routeId': {
+      id: '/routes/$routeId'
+      path: '/$routeId'
+      fullPath: '/routes/$routeId'
+      preLoaderRoute: typeof RoutesRouteIdRouteImport
+      parentRoute: typeof RoutesRoute
+    }
+    '/routes/new': {
+      id: '/routes/new'
+      path: '/new'
+      fullPath: '/routes/new'
+      preLoaderRoute: typeof RoutesNewRouteImport
+      parentRoute: typeof RoutesRoute
+    }
   }
 }
+
+interface RoutesRouteChildren {
+  RoutesRouteIdRoute: typeof RoutesRouteIdRoute
+  RoutesNewRoute: typeof RoutesNewRoute
+  RoutesIndexRoute: typeof RoutesIndexRoute
+}
+
+const RoutesRouteChildren: RoutesRouteChildren = {
+  RoutesRouteIdRoute: RoutesRouteIdRoute,
+  RoutesNewRoute: RoutesNewRoute,
+  RoutesIndexRoute: RoutesIndexRoute,
+}
+
+const RoutesRouteWithChildren =
+  RoutesRoute._addFileChildren(RoutesRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ModelsRoute: ModelsRoute,
   ProvidersRoute: ProvidersRoute,
-  RoutesRoute: RoutesRoute,
+  RoutesRoute: RoutesRouteWithChildren,
   UsageRoute: UsageRoute,
   WorkspacesRoute: WorkspacesRoute,
 }
