@@ -133,6 +133,7 @@ type RouteRulesInput struct {
 	RequireCapabilities []string         `json:"requireCapabilities"`
 	MinContext          int64            `json:"minContext"`
 	TargetContext       map[string]int64 `json:"targetContext"`
+	TargetCooldown      map[string]int64 `json:"targetCooldown"`
 }
 
 type RouteCreate struct {

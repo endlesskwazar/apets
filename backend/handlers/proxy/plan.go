@@ -6,11 +6,12 @@ import (
 )
 
 type attempt struct {
-	modelID     string
-	provider    models.Provider
-	inputPrice  float64
-	outputPrice float64
-	cachedPrice float64
+	modelID         string
+	provider        models.Provider
+	inputPrice      float64
+	outputPrice     float64
+	cachedPrice     float64
+	cooldownSeconds int64
 }
 
 // plan returns the ordered targets after rules, round-robin, cooldowns and
@@ -95,12 +96,17 @@ func plan(route models.SmartRoute, catalog map[string]models.Model, footprint in
 
 	attempts = make([]attempt, 0, len(ordered))
 	for _, item := range ordered {
+		cooldownSeconds := route.CooldownSeconds
+		if override, ok := rules.TargetCooldown[item.ID]; ok {
+			cooldownSeconds = override
+		}
 		attempts = append(attempts, attempt{
-			modelID:     item.ID,
-			provider:    *item.Provider,
-			inputPrice:  item.InputPrice,
-			outputPrice: item.OutputPrice,
-			cachedPrice: item.CachedPrice,
+			modelID:         item.ID,
+			provider:        *item.Provider,
+			inputPrice:      item.InputPrice,
+			outputPrice:     item.OutputPrice,
+			cachedPrice:     item.CachedPrice,
+			cooldownSeconds: cooldownSeconds,
 		})
 	}
 

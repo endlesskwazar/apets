@@ -394,7 +394,8 @@ curl -s -X POST localhost:8000/api/routes -H 'content-type: application/json' -d
   "strategy": "failover",
   "rules": {
     "requireCapabilities": ["tools"],
-    "targetContext": {"qwen-3-8b": 8192}
+    "targetContext": {"qwen-3-8b": 8192},
+    "targetCooldown": {"qwen-3-8b": 15}
   },
   "cooldownSeconds": 60
 }' | jq
@@ -408,7 +409,8 @@ curl -s -X POST localhost:8000/api/routes -H 'content-type: application/json' -d
 | `rules.requireCapabilities` | every target must have all of these capabilities |
 | `rules.minContext` | targets whose effective window is smaller are skipped |
 | `rules.targetContext` | per-target caps keyed by model id; the effective window is the smaller of this and the catalog context |
-| `cooldownSeconds` | after an availability failure (5xx, 404, 408, 409, 425, 429, transport error) the target is parked this long; a context-overflow rejection never parks it |
+| `rules.targetCooldown` | optional per-target cooldown overrides in seconds, keyed by model id; a missing entry inherits `cooldownSeconds`, `0` disables cooldown for that target, and overrides for non-targets are dropped |
+| `cooldownSeconds` | after an availability failure (5xx, 404, 408, 409, 425, 429, transport error) the target is parked this long unless it has a `rules.targetCooldown` override; a context-overflow rejection never parks it |
 
 Resolution order: the body's `model` is matched against route names first, then
 against the catalog. A route name is local to its workspace, so
@@ -450,7 +452,9 @@ Cooldowns and the round-robin cursor live in the worker process, so a restart
 forgets them; that is deliberate — they only exist to stop hammering a model
 that just failed. Only availability failures cool a target down. A context
 overflow says the request was wrong for that target, not that the target is
-unhealthy, so it stays eligible for the next request.
+unhealthy, so it stays eligible for the next request. Each target's effective
+cooldown is its `rules.targetCooldown` entry when present, otherwise the
+route's `cooldownSeconds`; a `0` override never parks that target.
 
 Proxied request logs carry a nullable `routeId`: it is set when a smart route
 resolved the call (including an exhausted route or a route-local rejection) and

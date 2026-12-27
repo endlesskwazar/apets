@@ -55,6 +55,8 @@ export type RouteRules = {
   minContext: number
   /** Per-target context caps keyed by model id; missing or 0 uses the catalog window. */
   targetContext: Record<string, number>
+  /** Per-target cooldown overrides keyed by model id; missing inherits the route cooldown, 0 disables it. */
+  targetCooldown: Record<string, number>
 }
 
 /** A named chain of models, resolved per workspace by the proxy. */

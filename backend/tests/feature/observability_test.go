@@ -495,6 +495,45 @@ func TestLiveRouteCooldownExpires(t *testing.T) {
 	}
 }
 
+func TestLiveRouteReportsPerTargetCooldownOverride(t *testing.T) {
+	resetLiveState(t)
+	client := tests.New(t)
+
+	limited := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`)
+	})
+	fallback := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	limitedProvider := createStubProvider(t, client, "Override Live Limited", limited.server.URL+"/v1")
+	fallbackProvider := createStubProvider(t, client, "Override Live Fallback", fallback.server.URL+"/v1")
+	createRoutedModel(t, client, limitedProvider, "override-live-limited", 100000)
+	createRoutedModel(t, client, fallbackProvider, "override-live-fallback", 100000)
+	routeID := createTestRouteWithRules(t, client, "override-live-route",
+		map[string]any{"targetCooldown": map[string]int64{"override-live-limited": 15}},
+		"override-live-limited", "override-live-fallback")
+
+	client.PostJSON("/v1/chat/completions", chatRequest("override-live-route")).AssertOK()
+
+	items := client.Get("/api/routes/live?workspaceId=default").AssertOK().JSON[[]serializers.RouteLive]()
+	live := findLiveRoute(t, items, routeID)
+	expires, ok := live.Cooldowns["override-live-limited"]
+	if !ok {
+		t.Fatalf("cooldowns = %#v, want override-live-limited", live.Cooldowns)
+	}
+	until, err := time.Parse(time.RFC3339, expires)
+	if err != nil {
+		t.Fatalf("cooldown expiry %q is not RFC3339: %v", expires, err)
+	}
+	remaining := time.Until(until)
+	if remaining < 5*time.Second || remaining > 30*time.Second {
+		t.Fatalf("cooldown remaining = %v, want about 15s (not the 60s route cooldown)", remaining)
+	}
+	if _, ok := live.Cooldowns["override-live-fallback"]; ok {
+		t.Fatalf("cooldowns = %#v, want only override-live-limited", live.Cooldowns)
+	}
+}
+
 func TestLiveRouteRoundRobinCursor(t *testing.T) {
 	resetLiveState(t)
 	client := tests.New(t)

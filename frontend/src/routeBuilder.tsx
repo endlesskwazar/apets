@@ -52,6 +52,7 @@ import {
   effectiveContext,
   emptyRouteDraft,
   excludedByRules,
+  invalidTargetCooldown,
   parseContext,
   validateRouteDraft,
   type RouteDraft,
@@ -288,10 +289,13 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
     setDraft((current) => {
       const targetContexts = { ...current.targetContexts }
       delete targetContexts[modelId]
+      const targetCooldowns = { ...current.targetCooldowns }
+      delete targetCooldowns[modelId]
       return {
         ...current,
         targets: current.targets.filter((id) => id !== modelId),
         targetContexts,
+        targetCooldowns,
       }
     })
     setSelectedNodeId((current) => (current === modelId ? null : current))
@@ -336,6 +340,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
       workspaceId,
       targets: [],
       targetContexts: {},
+      targetCooldowns: {},
     }))
     setSelectedNodeId(null)
   }
@@ -373,6 +378,11 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
       const provider = providerById.get(model.providerId)
       const capText = draft.targetContexts[modelId] ?? ''
       const cap = parseContext(capText)
+      const cooldownText = draft.targetCooldowns[modelId] ?? ''
+      const cooldownOverride =
+        cooldownText.trim() !== '' && !invalidTargetCooldown(cooldownText)
+          ? Number(cooldownText.trim())
+          : undefined
       const targetLive = editing && live ? targetTraffic(live, modelId) : undefined
       return {
         id: modelId,
@@ -395,6 +405,8 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
           ),
           contextCap: cap > 0 ? cap : 0,
           effectiveContext: effectiveContext(model, capText),
+          cooldownOverride,
+          routeCooldownSeconds: validation.cooldownSeconds,
           canMoveUp: index > 0,
           canMoveDown: index < draft.targets.length - 1,
           onMoveUp: () => moveTarget(index, -1),
@@ -482,6 +494,9 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
   const selectedCapInvalid =
     selectedTargetId !== null &&
     Number.isNaN(parseContext(draft.targetContexts[selectedTargetId] ?? ''))
+  const selectedCooldownInvalid =
+    selectedTargetId !== null &&
+    invalidTargetCooldown(draft.targetCooldowns[selectedTargetId])
   const selectedAttempts =
     editing && selectedTargetId
       ? routeAttempts
@@ -1209,6 +1224,52 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                           role="alert"
                         >
                           Context limits accept a number or a k/m suffix, e.g. 7k or 1m.
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="field builder-inspector-field">
+                      <div className="builder-setting-label">
+                        <label className="field-label" htmlFor="builder-cooldown-override">
+                          Cooldown override
+                        </label>
+                        <InfoTip label="About cooldown override">
+                          Blank inherits the route cooldown. 0 disables cooldown for this
+                          target. A positive value overrides the route cooldown in seconds.
+                        </InfoTip>
+                      </div>
+                      <input
+                        id="builder-cooldown-override"
+                        className="input mono"
+                        inputMode="numeric"
+                        value={draft.targetCooldowns[selectedTargetId] ?? ''}
+                        placeholder={
+                          validation.cooldownSeconds > 0
+                            ? `Inherit (${validation.cooldownSeconds}s)`
+                            : 'Inherit (no cooldown)'
+                        }
+                        aria-label={`Cooldown override for ${selectedModel.name}`}
+                        aria-invalid={selectedCooldownInvalid}
+                        aria-describedby={
+                          selectedCooldownInvalid ? 'builder-cooldown-override-error' : undefined
+                        }
+                        onChange={(event) => {
+                          const value = event.target.value
+                          setDraft((current) => ({
+                            ...current,
+                            targetCooldowns: {
+                              ...current.targetCooldowns,
+                              [selectedTargetId]: value,
+                            },
+                          }))
+                        }}
+                      />
+                      {selectedCooldownInvalid ? (
+                        <span
+                          id="builder-cooldown-override-error"
+                          className="field-hint is-danger"
+                          role="alert"
+                        >
+                          Cooldown overrides accept a whole number of seconds from 0 to 86400.
                         </span>
                       ) : null}
                     </div>

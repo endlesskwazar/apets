@@ -115,7 +115,6 @@ func Handle(r *web.Request) *web.Response {
 	var attempts []attempt
 	var routeID string
 	var routeName string
-	var cooldownSeconds int64
 	var largestContext int64
 	var allTooSmall bool
 
@@ -146,7 +145,6 @@ func Handle(r *web.Request) *web.Response {
 			})
 		}
 		routeName = route.Name
-		cooldownSeconds = route.CooldownSeconds
 	} else {
 		if requested == "" {
 			return reject(r, started, errorJSON(400, "request body has no model"), recordInput{
@@ -250,7 +248,7 @@ func Handle(r *web.Request) *web.Response {
 					detail:      err.Error(),
 					latencyMs:   int(time.Since(attemptStarted).Milliseconds()),
 				})
-				routestate.CoolDown(routeID, candidate.modelID, cooldownSeconds)
+				routestate.CoolDown(routeID, candidate.modelID, candidate.cooldownSeconds)
 			}
 			lastError = errorJSON(502, err.Error())
 			continue
@@ -276,7 +274,7 @@ func Handle(r *web.Request) *web.Response {
 					latencyMs:   int(time.Since(attemptStarted).Milliseconds()),
 				})
 				if retryable(upstream.StatusCode) {
-					routestate.CoolDown(routeID, candidate.modelID, cooldownSeconds)
+					routestate.CoolDown(routeID, candidate.modelID, candidate.cooldownSeconds)
 				}
 			}
 			lastError = &web.Response{

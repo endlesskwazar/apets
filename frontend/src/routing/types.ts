@@ -48,6 +48,10 @@ export type ModelNodeData = {
   excludedByRules?: boolean
   contextCap?: number
   effectiveContext?: number
+  /** Per-target cooldown override in seconds; 0 disables cooldown. */
+  cooldownOverride?: number
+  /** Route-level cooldown used to decide whether an override differs from the default. */
+  routeCooldownSeconds?: number
   /** Builder actions. */
   canMoveUp?: boolean
   canMoveDown?: boolean

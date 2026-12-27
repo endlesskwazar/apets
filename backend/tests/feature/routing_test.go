@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.laravel.com/laraveltest"
 
@@ -22,7 +23,8 @@ type stubUpstream struct {
 
 type routeRulesBody struct {
 	Rules struct {
-		TargetContext map[string]int64 `json:"targetContext"`
+		TargetContext  map[string]int64 `json:"targetContext"`
+		TargetCooldown map[string]int64 `json:"targetCooldown"`
 	} `json:"rules"`
 }
 
@@ -207,6 +209,71 @@ func TestRateLimitedTargetIsCooledDown(t *testing.T) {
 
 	if got := limited.calls.Load(); got != 1 {
 		t.Fatalf("rate-limited target calls = %d, want 1 (cooldown must skip it)", got)
+	}
+	if got := fallback.calls.Load(); got != 2 {
+		t.Fatalf("fallback target calls = %d, want 2", got)
+	}
+}
+
+func TestPerTargetCooldownOverrideShortensParking(t *testing.T) {
+	client := tests.New(t)
+
+	limited := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		if call == 1 {
+			writeJSON(w, http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`)
+			return
+		}
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+	fallback := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	limitedProvider := createStubProvider(t, client, "Short Cooldown Limited", limited.server.URL+"/v1")
+	fallbackProvider := createStubProvider(t, client, "Short Cooldown Fallback", fallback.server.URL+"/v1")
+	createRoutedModel(t, client, limitedProvider, "short-cooldown-limited", 100000)
+	createRoutedModel(t, client, fallbackProvider, "short-cooldown-fallback", 100000)
+	createTestRouteWithRules(t, client, "short-cooldown-route",
+		map[string]any{"targetCooldown": map[string]int64{"short-cooldown-limited": 1}},
+		"short-cooldown-limited", "short-cooldown-fallback")
+
+	client.PostJSON("/v1/chat/completions", chatRequest("short-cooldown-route")).AssertOK()
+	client.PostJSON("/v1/chat/completions", chatRequest("short-cooldown-route")).AssertOK()
+	if got := limited.calls.Load(); got != 1 {
+		t.Fatalf("limited target calls = %d, want 1 while cooling", got)
+	}
+
+	time.Sleep(1200 * time.Millisecond)
+
+	client.PostJSON("/v1/chat/completions", chatRequest("short-cooldown-route")).AssertOK()
+	if got := limited.calls.Load(); got != 2 {
+		t.Fatalf("limited target calls = %d, want 2 after the 1s override expired", got)
+	}
+}
+
+func TestPerTargetZeroCooldownNeverParks(t *testing.T) {
+	client := tests.New(t)
+
+	limited := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusTooManyRequests, `{"error":{"message":"rate limited"}}`)
+	})
+	fallback := newStubUpstream(t, func(call int64, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, completionJSON)
+	})
+
+	limitedProvider := createStubProvider(t, client, "Zero Cooldown Limited", limited.server.URL+"/v1")
+	fallbackProvider := createStubProvider(t, client, "Zero Cooldown Fallback", fallback.server.URL+"/v1")
+	createRoutedModel(t, client, limitedProvider, "zero-cooldown-limited", 100000)
+	createRoutedModel(t, client, fallbackProvider, "zero-cooldown-fallback", 100000)
+	createTestRouteWithRules(t, client, "zero-cooldown-route",
+		map[string]any{"targetCooldown": map[string]int64{"zero-cooldown-limited": 0}},
+		"zero-cooldown-limited", "zero-cooldown-fallback")
+
+	client.PostJSON("/v1/chat/completions", chatRequest("zero-cooldown-route")).AssertOK()
+	client.PostJSON("/v1/chat/completions", chatRequest("zero-cooldown-route")).AssertOK()
+
+	if got := limited.calls.Load(); got != 2 {
+		t.Fatalf("limited target calls = %d, want 2 (0 override must not park it)", got)
 	}
 	if got := fallback.calls.Load(); got != 2 {
 		t.Fatalf("fallback target calls = %d, want 2", got)
@@ -399,6 +466,145 @@ func TestRouteRejectsNegativeTargetContext(t *testing.T) {
 		"targets":     []string{"negative-model"},
 		"rules": map[string]any{
 			"targetContext": map[string]int64{"negative-model": -1},
+		},
+	}).AssertUnprocessable()
+}
+
+func TestRouteTargetCooldownOverrideRoundTrip(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Cooldown Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "fast-model", 128000)
+	createRoutedModel(t, client, providerID, "off-model", 128000)
+	routeID := createTestRouteWithRules(t, client, "cooldown-route",
+		map[string]any{"targetCooldown": map[string]int64{
+			"fast-model":  15,
+			"off-model":   0,
+			"stray-model": 30,
+		}},
+		"fast-model", "off-model")
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetCooldown["fast-model"] != 15 {
+		t.Fatalf("stored target cooldown = %#v, want fast-model 15", stored.Rules.TargetCooldown)
+	}
+	seconds, ok := stored.Rules.TargetCooldown["off-model"]
+	if !ok || seconds != 0 {
+		t.Fatalf("stored target cooldown = %#v, want off-model 0 retained", stored.Rules.TargetCooldown)
+	}
+	if _, ok := stored.Rules.TargetCooldown["stray-model"]; ok {
+		t.Fatalf("stored target cooldown = %#v, want non-target override dropped", stored.Rules.TargetCooldown)
+	}
+}
+
+func TestRouteWithoutOverridesSerializesEmptyTargetCooldown(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Empty Cooldown Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "plain-model", 128000)
+	routeID := createTestRoute(t, client, "plain-route", "plain-model")
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetCooldown == nil {
+		t.Fatal("rules.targetCooldown is missing from the serialized route")
+	}
+	if len(stored.Rules.TargetCooldown) != 0 {
+		t.Fatalf("stored target cooldown = %#v, want empty", stored.Rules.TargetCooldown)
+	}
+}
+
+func TestRouteTargetCooldownOverrideClearsAndPrunes(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Patch Cooldown Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "first-cooldown", 128000)
+	createRoutedModel(t, client, providerID, "second-cooldown", 128000)
+	routeID := createTestRouteWithRules(t, client, "patch-cooldown-route",
+		map[string]any{"targetCooldown": map[string]int64{"first-cooldown": 15, "second-cooldown": 5}},
+		"first-cooldown", "second-cooldown")
+
+	client.PatchJSON("/api/routes/"+routeID, map[string]any{
+		"targets": []string{"first-cooldown"},
+	}).AssertOK()
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetCooldown["first-cooldown"] != 15 {
+		t.Fatalf("stored target cooldown = %#v, want first-cooldown 15", stored.Rules.TargetCooldown)
+	}
+	if _, ok := stored.Rules.TargetCooldown["second-cooldown"]; ok {
+		t.Fatalf("stored target cooldown = %#v, want removed target override dropped", stored.Rules.TargetCooldown)
+	}
+
+	client.PatchJSON("/api/routes/"+routeID, map[string]any{
+		"rules": map[string]any{
+			"targetContext": map[string]int64{},
+		},
+	}).AssertOK()
+
+	stored = client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if len(stored.Rules.TargetCooldown) != 0 {
+		t.Fatalf("stored target cooldown = %#v, want cleared", stored.Rules.TargetCooldown)
+	}
+}
+
+func TestRouteTargetCooldownOverrideSurvivesUpdate(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Update Cooldown Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "update-cooldown", 128000)
+	routeID := createTestRoute(t, client, "update-cooldown-route", "update-cooldown")
+
+	client.PatchJSON("/api/routes/"+routeID, map[string]any{
+		"rules": map[string]any{
+			"targetCooldown": map[string]int64{"update-cooldown": 15},
+		},
+	}).AssertOK()
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetCooldown["update-cooldown"] != 15 {
+		t.Fatalf("stored target cooldown = %#v, want update-cooldown 15", stored.Rules.TargetCooldown)
+	}
+}
+
+func TestRouteRejectsInvalidTargetCooldown(t *testing.T) {
+	client := tests.New(t)
+
+	providerID := createStubProvider(t, client, "Invalid Cooldown Provider", "https://example.com/v1")
+	createRoutedModel(t, client, providerID, "invalid-cooldown", 128000)
+	routeID := createTestRouteWithRules(t, client, "invalid-cooldown-route",
+		map[string]any{"targetCooldown": map[string]int64{"invalid-cooldown": 15}},
+		"invalid-cooldown")
+
+	client.PatchJSON("/api/routes/"+routeID, map[string]any{
+		"rules": map[string]any{
+			"targetCooldown": map[string]int64{"invalid-cooldown": -1},
+		},
+	}).AssertUnprocessable()
+	client.PatchJSON("/api/routes/"+routeID, map[string]any{
+		"rules": map[string]any{
+			"targetCooldown": map[string]int64{"invalid-cooldown": 86401},
+		},
+	}).AssertUnprocessable()
+
+	stored := client.Get("/api/routes/" + routeID).AssertOK().JSON[routeRulesBody]()
+	if stored.Rules.TargetCooldown["invalid-cooldown"] != 15 {
+		t.Fatalf("stored target cooldown = %#v, want original 15 after rejected updates", stored.Rules.TargetCooldown)
+	}
+
+	client.PostJSON("/api/routes", map[string]any{
+		"name":        "negative-cooldown-route",
+		"workspaceId": "default",
+		"targets":     []string{"invalid-cooldown"},
+		"rules": map[string]any{
+			"targetCooldown": map[string]int64{"invalid-cooldown": -1},
+		},
+	}).AssertUnprocessable()
+	client.PostJSON("/api/routes", map[string]any{
+		"name":        "too-large-cooldown-route",
+		"workspaceId": "default",
+		"targets":     []string{"invalid-cooldown"},
+		"rules": map[string]any{
+			"targetCooldown": map[string]int64{"invalid-cooldown": 86401},
 		},
 	}).AssertUnprocessable()
 }

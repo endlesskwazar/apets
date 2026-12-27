@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -58,6 +59,7 @@ func CreateRoute(ctx context.Context, in RouteCreate) (models.SmartRoute, error)
 	if err != nil {
 		return models.SmartRoute{}, err
 	}
+	rules = pruneTargetCooldown(rules, targets)
 
 	route := models.SmartRoute{
 		ID:              NewID(),
@@ -99,12 +101,14 @@ func UpdateRoute(ctx context.Context, id string, in RouteUpdate) (models.SmartRo
 		}
 		values["name"] = *name
 	}
+	resultingTargets := route.Targets.V
 	if targets, ok := in.Targets.Get(); ok && targets != nil {
 		validated, err := requireModels(ctx, *targets)
 		if err != nil {
 			return models.SmartRoute{}, err
 		}
 		values["targets"] = db.NewJSON(validated)
+		resultingTargets = validated
 	}
 	if strategy, ok := in.Strategy.Get(); ok && strategy != nil {
 		values["strategy"] = *strategy
@@ -114,7 +118,12 @@ func UpdateRoute(ctx context.Context, id string, in RouteUpdate) (models.SmartRo
 		if err != nil {
 			return models.SmartRoute{}, err
 		}
-		values["rules"] = db.NewJSON(validated)
+		values["rules"] = db.NewJSON(pruneTargetCooldown(validated, resultingTargets))
+	} else if _, targetsChanged := in.Targets.Get(); targetsChanged {
+		pruned := pruneTargetCooldown(route.Rules.V, resultingTargets)
+		if !maps.Equal(pruned.TargetCooldown, route.Rules.V.TargetCooldown) {
+			values["rules"] = db.NewJSON(pruned)
+		}
 	}
 	if cooldown, ok := in.CooldownSeconds.Get(); ok && cooldown != nil {
 		values["cooldown_seconds"] = *cooldown
@@ -195,6 +204,7 @@ func normaliseRules(in *RouteRulesInput) (models.RouteRules, error) {
 	rules := models.RouteRules{
 		RequireCapabilities: []string{},
 		TargetContext:       map[string]int64{},
+		TargetCooldown:      map[string]int64{},
 	}
 	if in == nil {
 		return rules, nil
@@ -220,5 +230,39 @@ func normaliseRules(in *RouteRulesInput) (models.RouteRules, error) {
 		}
 	}
 
+	for id, seconds := range in.TargetCooldown {
+		if seconds < 0 {
+			return models.RouteRules{}, apperr.New(422,
+				fmt.Sprintf("targetCooldown for %q must be >= 0", id))
+		}
+		if seconds > 86400 {
+			return models.RouteRules{}, apperr.New(422,
+				fmt.Sprintf("targetCooldown for %q must be <= 86400", id))
+		}
+		rules.TargetCooldown[id] = seconds
+	}
+
 	return rules, nil
+}
+
+// pruneTargetCooldown drops overrides for models that are not in the route's
+// resulting target chain.
+func pruneTargetCooldown(rules models.RouteRules, targets []string) models.RouteRules {
+	if len(rules.TargetCooldown) == 0 {
+		rules.TargetCooldown = map[string]int64{}
+		return rules
+	}
+	allowed := make(map[string]struct{}, len(targets))
+	for _, id := range targets {
+		allowed[id] = struct{}{}
+	}
+	kept := make(map[string]int64, len(rules.TargetCooldown))
+	for id, seconds := range rules.TargetCooldown {
+		if _, ok := allowed[id]; ok {
+			kept[id] = seconds
+		}
+	}
+	rules.TargetCooldown = kept
+
+	return rules
 }

@@ -151,7 +151,8 @@ function SmartRouting() {
             const hasRules =
               rules.requireCapabilities.length > 0 ||
               rules.minContext > 0 ||
-              Object.keys(rules.targetContext ?? {}).length > 0
+              Object.keys(rules.targetContext ?? {}).length > 0 ||
+              Object.keys(rules.targetCooldown ?? {}).length > 0
             return (
               <div className={`route-row${route.enabled ? '' : ' is-disabled'}`} key={route.id}>
                 <div className="route-head">
@@ -219,6 +220,13 @@ function SmartRouting() {
                           {rules.targetContext?.[modelId] > 0 ? (
                             <span className="route-note">
                               ≤ {formatContext(rules.targetContext[modelId])}
+                            </span>
+                          ) : null}
+                          {rules.targetCooldown?.[modelId] !== undefined ? (
+                            <span className="route-note">
+                              {rules.targetCooldown[modelId] === 0
+                                ? 'no cooldown'
+                                : `${rules.targetCooldown[modelId]}s cooldown`}
                             </span>
                           ) : null}
                           {model && !exposedHere ? (

@@ -14,6 +14,10 @@ type RouteRules struct {
 	// TargetContext caps specific chain targets below their catalog window.
 	// Keys are model ids; a missing or zero entry means no cap.
 	TargetContext map[string]int64 `json:"target_context"`
+	// TargetCooldown overrides the route cooldown per chain target. Keys are
+	// model ids; a missing entry inherits the route cooldown and 0 disables
+	// cooldown for that target.
+	TargetCooldown map[string]int64 `json:"target_cooldown"`
 }
 
 // TableName keeps the historical "routes" table rather than "smart_routes".

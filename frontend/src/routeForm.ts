@@ -21,6 +21,15 @@ export function parseContext(value: string): number {
 export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/
 
 export const MAX_ROUTE_TARGETS = 10
+export const MAX_COOLDOWN_SECONDS = 86400
+
+/** A blank target cooldown inherits the route cooldown; otherwise it must be a whole number 0..86400. */
+export function invalidTargetCooldown(value: string | undefined): boolean {
+  const text = (value ?? '').trim()
+  if (text === '') return false
+  if (!/^\d+$/.test(text)) return true
+  return Number(text) > MAX_COOLDOWN_SECONDS
+}
 
 export type RouteDraft = {
   name: string
@@ -30,6 +39,7 @@ export type RouteDraft = {
   requiredCapabilities: string[]
   minContext: string
   targetContexts: Record<string, string>
+  targetCooldowns: Record<string, string>
   cooldown: string
 }
 
@@ -42,6 +52,7 @@ export function emptyRouteDraft(workspaceId: string): RouteDraft {
     requiredCapabilities: [],
     minContext: '0',
     targetContexts: {},
+    targetCooldowns: {},
     cooldown: '60',
   }
 }
@@ -56,6 +67,12 @@ export function draftFromRoute(route: SmartRoute): RouteDraft {
     minContext: String(route.rules.minContext),
     targetContexts: Object.fromEntries(
       Object.entries(route.rules.targetContext ?? {}).map(([id, value]) => [
+        id,
+        String(value),
+      ]),
+    ),
+    targetCooldowns: Object.fromEntries(
+      Object.entries(route.rules.targetCooldown ?? {}).map(([id, value]) => [
         id,
         String(value),
       ]),
@@ -96,6 +113,7 @@ export type RouteDraftValidation = {
   minContextValue: number
   minContextInvalid: boolean
   targetLimitInvalid: boolean
+  targetCooldownInvalid: boolean
   tooManyTargets: boolean
   cooldownInvalid: boolean
   valid: boolean
@@ -120,6 +138,9 @@ export function validateRouteDraft(
   const targetLimitInvalid = draft.targets.some((modelId) =>
     Number.isNaN(parseContext(draft.targetContexts[modelId] ?? '')),
   )
+  const targetCooldownInvalid = draft.targets.some((modelId) =>
+    invalidTargetCooldown(draft.targetCooldowns[modelId]),
+  )
   const tooManyTargets = draft.targets.length > MAX_ROUTE_TARGETS
   const cooldownText = draft.cooldown.trim()
   const cooldownInvalid = cooldownText !== '' && !/^\d+$/.test(cooldownText)
@@ -129,6 +150,7 @@ export function validateRouteDraft(
     !tooManyTargets &&
     !duplicate &&
     !targetLimitInvalid &&
+    !targetCooldownInvalid &&
     !minContextInvalid &&
     !cooldownInvalid
 
@@ -140,12 +162,21 @@ export function validateRouteDraft(
     }
   }
 
+  const targetCooldown: Record<string, number> = {}
+  for (const modelId of draft.targets) {
+    const text = (draft.targetCooldowns[modelId] ?? '').trim()
+    if (text !== '') {
+      targetCooldown[modelId] = Number(text)
+    }
+  }
+
   return {
     trimmedName,
     duplicate,
     minContextValue: minContextInvalid ? 0 : minContextValue,
     minContextInvalid,
     targetLimitInvalid,
+    targetCooldownInvalid,
     tooManyTargets,
     cooldownInvalid,
     valid,
@@ -153,6 +184,7 @@ export function validateRouteDraft(
       requireCapabilities: draft.requiredCapabilities,
       minContext: minContextInvalid ? 0 : minContextValue,
       targetContext,
+      targetCooldown,
     },
     cooldownSeconds: cooldownInvalid ? 0 : Number(cooldownText) || 0,
   }

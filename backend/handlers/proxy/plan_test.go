@@ -136,6 +136,38 @@ func TestPlanAppliesRouteTargetCap(t *testing.T) {
 	}
 }
 
+func TestPlanResolvesPerTargetCooldown(t *testing.T) {
+	resetRoutingState()
+
+	catalog := map[string]models.Model{
+		"short":    routedModel("short", 128000),
+		"disabled": routedModel("disabled", 128000),
+		"default":  routedModel("default", 128000),
+	}
+	route := routedRoute("cooldown-plan-route", "short", "disabled", "default")
+	route.CooldownSeconds = 60
+	route.Rules = db.NewJSON(models.RouteRules{TargetCooldown: map[string]int64{
+		"short":    15,
+		"disabled": 0,
+	}})
+
+	attempts, _, _ := plan(route, catalog, 1000)
+	got := map[string]int64{}
+	for _, item := range attempts {
+		got[item.modelID] = item.cooldownSeconds
+	}
+	if got["short"] != 15 {
+		t.Fatalf("short target cooldown = %d, want 15", got["short"])
+	}
+	disabled, ok := got["disabled"]
+	if !ok || disabled != 0 {
+		t.Fatalf("disabled target cooldown = %d (present=%v), want 0", disabled, ok)
+	}
+	if got["default"] != 60 {
+		t.Fatalf("default target cooldown = %d, want 60", got["default"])
+	}
+}
+
 func TestPlanCapCannotRaiseCatalogWindow(t *testing.T) {
 	resetRoutingState()
 

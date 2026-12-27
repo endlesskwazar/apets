@@ -147,6 +147,7 @@ type RouteRules struct {
 	RequireCapabilities []string         `json:"requireCapabilities"`
 	MinContext          int64            `json:"minContext"`
 	TargetContext       map[string]int64 `json:"targetContext"`
+	TargetCooldown      map[string]int64 `json:"targetCooldown"`
 }
 
 // Route is a smart route as the dashboard sees it.
@@ -175,6 +176,10 @@ func RouteJSON(route models.SmartRoute) Route {
 	if targetContext == nil {
 		targetContext = map[string]int64{}
 	}
+	targetCooldown := route.Rules.V.TargetCooldown
+	if targetCooldown == nil {
+		targetCooldown = map[string]int64{}
+	}
 	return Route{
 		ID:          route.ID,
 		Name:        route.Name,
@@ -186,6 +191,7 @@ func RouteJSON(route models.SmartRoute) Route {
 			RequireCapabilities: required,
 			MinContext:          route.Rules.V.MinContext,
 			TargetContext:       targetContext,
+			TargetCooldown:      targetCooldown,
 		},
 		CooldownSeconds: route.CooldownSeconds,
 		Requests24h:     route.Requests24h,

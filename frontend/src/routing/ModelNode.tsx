@@ -48,6 +48,13 @@ export function ModelNode({ data, selected }: NodeProps<ModelNodeType>) {
         {data.contextCap && data.contextCap > 0 ? (
           <span title="Per-target context cap">cap {formatContext(data.contextCap)}</span>
         ) : null}
+        {data.cooldownOverride !== undefined &&
+        data.routeCooldownSeconds !== undefined &&
+        data.cooldownOverride !== data.routeCooldownSeconds ? (
+          <span title="Per-target cooldown override">
+            {data.cooldownOverride === 0 ? 'no cooldown' : `cooldown ${data.cooldownOverride}s`}
+          </span>
+        ) : null}
       </div>
       {data.routeOnly || data.excludedByRules ? (
         <div className="model-node-notes">
