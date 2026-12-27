@@ -4,10 +4,13 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // Model is a catalog entry the gateway can route to.
 type Model struct {
+	model.Model
+
 	ID                string            `json:"id" db:"id"`
 	Name              string            `json:"name" db:"name"`
 	ProviderID        string            `json:"provider_id" db:"provider_id"`

@@ -1,12 +1,17 @@
 package models
 
-import "go.laravel.com/date"
+import (
+	"go.laravel.com/date"
+	"go.laravel.com/model"
+)
 
 // TableName keeps the historical "usage_daily" table.
 func (UsageDaily) TableName() string { return "usage_daily" }
 
 // UsageDaily is one rollup row per UTC day, fed by the proxy.
 type UsageDaily struct {
+	model.Model
+
 	Day               date.Date `json:"day" db:"day"`
 	Requests          int64     `json:"requests" db:"requests"`
 	Tokens            int64     `json:"tokens" db:"tokens"`

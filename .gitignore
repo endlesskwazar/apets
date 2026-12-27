@@ -9,3 +9,6 @@ dist/
 # sqlite fallback / local databases
 *.db
 *.sqlite3
+
+# local OpenSpec skills (regenerate with: openspec update)
+/.agents/skills/

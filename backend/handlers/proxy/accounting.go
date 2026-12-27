@@ -51,7 +51,7 @@ func record(ctx context.Context, in recordInput) error {
 
 	entry := models.RequestLog{
 		ID:           services.NewID(),
-		Model:        truncate(in.modelID, 128),
+		ModelID:      truncate(in.modelID, 128),
 		ProviderID:   in.providerID,
 		WorkspaceID:  in.workspaceID,
 		Status:       int64(in.status),

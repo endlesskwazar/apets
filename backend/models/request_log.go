@@ -1,12 +1,18 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 // RequestLog is one proxied call.
 type RequestLog struct {
+	model.Model
+
 	ID           string    `json:"id" db:"id"`
 	CreatedAt    time.Time `json:"created_at" db:"created_at"`
-	Model        string    `json:"model" db:"model"`
+	ModelID      string    `json:"model" db:"model"`
 	ProviderID   string    `json:"provider_id" db:"provider_id"`
 	WorkspaceID  string    `json:"workspace_id" db:"workspace_id"`
 	Status       int64     `json:"status" db:"status"`

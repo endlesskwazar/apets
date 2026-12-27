@@ -210,7 +210,7 @@ func RequestLogJSON(request models.RequestLog) RequestLog {
 	return RequestLog{
 		ID:           request.ID,
 		Time:         iso(request.CreatedAt),
-		Model:        request.Model,
+		Model:        request.ModelID,
 		ProviderID:   request.ProviderID,
 		Status:       request.Status,
 		LatencyMs:    request.LatencyMs,

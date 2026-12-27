@@ -1,10 +1,16 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 // APIKey is a client credential that pins proxy traffic to one workspace.
 // Only a SHA-256 of the secret is stored.
 type APIKey struct {
+	model.Model
+
 	ID          string     `json:"id" db:"id"`
 	WorkspaceID string     `json:"workspace_id" db:"workspace_id"`
 	Name        string     `json:"name" db:"name"`

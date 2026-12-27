@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // RouteRules narrows a smart route's chain per request.
@@ -20,6 +21,8 @@ func (SmartRoute) TableName() string { return "routes" }
 
 // SmartRoute is a named, ordered chain of models that the proxy resolves.
 type SmartRoute struct {
+	model.Model
+
 	ID              string              `json:"id" db:"id"`
 	Name            string              `json:"name" db:"name"`
 	WorkspaceID     string              `json:"workspace_id" db:"workspace_id"`

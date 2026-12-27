@@ -4,10 +4,13 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // Provider is an upstream OpenAI-compatible API the gateway can forward to.
 type Provider struct {
+	model.Model
+
 	ID           string                     `json:"id" db:"id"`
 	Name         string                     `json:"name" db:"name"`
 	BaseURL      string                     `json:"base_url" db:"base_url"`

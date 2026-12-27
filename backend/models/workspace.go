@@ -1,9 +1,15 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 // Workspace scopes API keys, smart routes and catalog enablement.
 type Workspace struct {
+	model.Model
+
 	ID          string    `json:"id" db:"id"`
 	Name        string    `json:"name" db:"name"`
 	Slug        string    `json:"slug" db:"slug"`

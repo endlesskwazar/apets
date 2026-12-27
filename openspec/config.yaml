@@ -32,3 +32,4 @@ schema: spec-driven
 #         - Summarize the archive outcome before finishing
 
 store: apets-specs
+skillsScope: project
