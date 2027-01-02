@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react'
 import {
   ActivityIcon,
   BoltIcon,
+  ChevronDownIcon,
   GridIcon,
   HomeIcon,
   LayersIcon,
@@ -19,7 +20,7 @@ export const Route = createRootRoute({ component: RootLayout })
 
 const nav = [
   { to: '/', label: 'Overview', icon: HomeIcon },
-  { to: '/usage', label: 'Usage', icon: ActivityIcon },
+  { label: 'Usage', icon: ActivityIcon, to: '/usage' },
   { to: '/providers', label: 'Providers', icon: ServerIcon },
   { to: '/models', label: 'Models', icon: LayersIcon },
   { to: '/routes', label: 'Smart routing', icon: BoltIcon },
@@ -54,7 +55,38 @@ function useRailCollapsed() {
   return { collapsed, toggle }
 }
 
+const USAGE_RAIL_KEY = 'apets.rail.usage.open'
+
+function useUsageRailOpen() {
+  const [open, setOpen] = useState(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      return window.localStorage.getItem(USAGE_RAIL_KEY) !== '0'
+    } catch {
+      return true
+    }
+  })
+
+  const toggle = useCallback(() => {
+    setOpen((value) => {
+      const next = !value
+      try {
+        window.localStorage.setItem(USAGE_RAIL_KEY, next ? '1' : '0')
+      } catch {
+        /* storage unavailable: keep in-memory only */
+      }
+      return next
+    })
+  }, [])
+
+  return { open, toggle }
+}
+
 function Rail({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const { open, toggle } = useUsageRailOpen()
+  const usageOpen = pathname === '/usage' || pathname.startsWith('/usage/')
+
   return (
     <aside className={`rail ${collapsed ? 'is-collapsed' : 'is-expanded'}`}>
       <div className="rail-head">
@@ -75,20 +107,69 @@ function Rail({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => voi
       </div>
 
       <nav className="rail-nav" aria-label="Main">
-        {nav.map((item) => (
-          <Link
-            key={item.to}
-            to={item.to}
-            className="rail-link"
-            activeOptions={{ exact: true }}
-            activeProps={{ className: 'rail-link active' }}
-            data-label={item.label}
-            aria-label={item.label}
-          >
-            <item.icon size={19} />
-            <span className="rail-label">{item.label}</span>
-          </Link>
-        ))}
+        {nav.map((item) => {
+          const hasChildren = item.to === '/usage'
+          if (!hasChildren) {
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="rail-link"
+                activeOptions={{ exact: true }}
+                activeProps={{ className: 'rail-link active' }}
+                data-label={item.label}
+                aria-label={item.label}
+              >
+                <item.icon size={19} />
+                <span className="rail-label">{item.label}</span>
+              </Link>
+            )
+          }
+
+          return (
+            <div key="usage" className="rail-group">
+              <button
+                type="button"
+                className="rail-group-toggle"
+                onClick={toggle}
+                aria-expanded={open}
+                aria-label={open ? 'Collapse Usage' : 'Expand Usage'}
+                title={open ? 'Collapse Usage' : 'Expand Usage'}
+                data-active={usageOpen ? 'true' : 'false'}
+              >
+                <item.icon size={19} />
+                <span className="rail-label">{item.label}</span>
+                <ChevronDownIcon size={14} className={`chevron${open ? ' open' : ''}`} />
+              </button>
+              {open && (
+                <div className="rail-group-children">
+                  <Link
+                    to="/usage"
+                    className="rail-link"
+                    activeOptions={{ exact: true }}
+                    activeProps={{ className: 'rail-link active' }}
+                    data-label="Analytics"
+                    aria-label="Analytics"
+                  >
+                    <ActivityIcon size={19} />
+                    <span className="rail-label">Analytics</span>
+                  </Link>
+                  <Link
+                    to="/usage/requests"
+                    className="rail-link"
+                    activeOptions={{ exact: true }}
+                    activeProps={{ className: 'rail-link active' }}
+                    data-label="Requests"
+                    aria-label="Requests"
+                  >
+                    <ActivityIcon size={19} />
+                    <span className="rail-label">Requests</span>
+                  </Link>
+                </div>
+              )}
+            </div>
+          )
+        })}
       </nav>
 
       <div className="rail-spacer" />

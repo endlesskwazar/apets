@@ -18,6 +18,8 @@ import { Route as WorkspacesRouteImport } from './routes/workspaces'
 import { Route as RoutesIndexRouteImport } from './routes/routes.index'
 import { Route as RoutesRouteIdRouteImport } from './routes/routes.$routeId'
 import { Route as RoutesNewRouteImport } from './routes/routes.new'
+import { Route as UsageIndexRouteImport } from './routes/usage.index'
+import { Route as UsageRequestsRouteImport } from './routes/usage.requests'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -64,27 +66,40 @@ const RoutesNewRoute = RoutesNewRouteImport.update({
   path: '/new',
   getParentRoute: () => RoutesRoute,
 } as any)
+const UsageIndexRoute = UsageIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => UsageRoute,
+} as any)
+const UsageRequestsRoute = UsageRequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
+  getParentRoute: () => UsageRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/models': typeof ModelsRoute
   '/providers': typeof ProvidersRoute
   '/routes': typeof RoutesRouteWithChildren
-  '/usage': typeof UsageRoute
+  '/usage': typeof UsageRouteWithChildren
   '/workspaces': typeof WorkspacesRoute
   '/routes/$routeId': typeof RoutesRouteIdRoute
   '/routes/new': typeof RoutesNewRoute
+  '/usage/requests': typeof UsageRequestsRoute
   '/routes/': typeof RoutesIndexRoute
+  '/usage/': typeof UsageIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/models': typeof ModelsRoute
   '/providers': typeof ProvidersRoute
-  '/usage': typeof UsageRoute
   '/workspaces': typeof WorkspacesRoute
   '/routes/$routeId': typeof RoutesRouteIdRoute
   '/routes/new': typeof RoutesNewRoute
+  '/usage/requests': typeof UsageRequestsRoute
   '/routes': typeof RoutesIndexRoute
+  '/usage': typeof UsageIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -92,11 +107,13 @@ export interface FileRoutesById {
   '/models': typeof ModelsRoute
   '/providers': typeof ProvidersRoute
   '/routes': typeof RoutesRouteWithChildren
-  '/usage': typeof UsageRoute
+  '/usage': typeof UsageRouteWithChildren
   '/workspaces': typeof WorkspacesRoute
   '/routes/$routeId': typeof RoutesRouteIdRoute
   '/routes/new': typeof RoutesNewRoute
+  '/usage/requests': typeof UsageRequestsRoute
   '/routes/': typeof RoutesIndexRoute
+  '/usage/': typeof UsageIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -109,17 +126,20 @@ export interface FileRouteTypes {
     | '/workspaces'
     | '/routes/$routeId'
     | '/routes/new'
+    | '/usage/requests'
     | '/routes/'
+    | '/usage/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/models'
     | '/providers'
-    | '/usage'
     | '/workspaces'
     | '/routes/$routeId'
     | '/routes/new'
+    | '/usage/requests'
     | '/routes'
+    | '/usage'
   id:
     | '__root__'
     | '/'
@@ -130,7 +150,9 @@ export interface FileRouteTypes {
     | '/workspaces'
     | '/routes/$routeId'
     | '/routes/new'
+    | '/usage/requests'
     | '/routes/'
+    | '/usage/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -138,7 +160,7 @@ export interface RootRouteChildren {
   ModelsRoute: typeof ModelsRoute
   ProvidersRoute: typeof ProvidersRoute
   RoutesRoute: typeof RoutesRouteWithChildren
-  UsageRoute: typeof UsageRoute
+  UsageRoute: typeof UsageRouteWithChildren
   WorkspacesRoute: typeof WorkspacesRoute
 }
 
@@ -207,6 +229,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RoutesNewRouteImport
       parentRoute: typeof RoutesRoute
     }
+    '/usage/': {
+      id: '/usage/'
+      path: '/'
+      fullPath: '/usage/'
+      preLoaderRoute: typeof UsageIndexRouteImport
+      parentRoute: typeof UsageRoute
+    }
+    '/usage/requests': {
+      id: '/usage/requests'
+      path: '/requests'
+      fullPath: '/usage/requests'
+      preLoaderRoute: typeof UsageRequestsRouteImport
+      parentRoute: typeof UsageRoute
+    }
   }
 }
 
@@ -225,12 +261,24 @@ const RoutesRouteChildren: RoutesRouteChildren = {
 const RoutesRouteWithChildren =
   RoutesRoute._addFileChildren(RoutesRouteChildren)
 
+interface UsageRouteChildren {
+  UsageRequestsRoute: typeof UsageRequestsRoute
+  UsageIndexRoute: typeof UsageIndexRoute
+}
+
+const UsageRouteChildren: UsageRouteChildren = {
+  UsageRequestsRoute: UsageRequestsRoute,
+  UsageIndexRoute: UsageIndexRoute,
+}
+
+const UsageRouteWithChildren = UsageRoute._addFileChildren(UsageRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ModelsRoute: ModelsRoute,
   ProvidersRoute: ProvidersRoute,
   RoutesRoute: RoutesRouteWithChildren,
-  UsageRoute: UsageRoute,
+  UsageRoute: UsageRouteWithChildren,
   WorkspacesRoute: WorkspacesRoute,
 }
 export const routeTree = rootRouteImport

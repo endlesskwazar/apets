@@ -142,13 +142,111 @@ func UsageReport(ctx context.Context, days int) (serializers.UsageReport, error)
 	}, nil
 }
 
-func ListRequests(ctx context.Context, workspaceID string, limit int) ([]models.RequestLog, error) {
-	query := model.Query[models.RequestLog]().OrderByDesc("created_at").Limit(limit)
-	if workspaceID != "" {
-		query = query.WhereEq("workspace_id", workspaceID)
+// RequestListParams filters, sorts and paginates the request log.
+// Zero values mean "no filter" for everything except Sort/Order/Page/PageSize,
+// which fall back to newest-first, page 1 and 50 per page.
+type RequestListParams struct {
+	WorkspaceID string
+	Model       string
+	ProviderID  string
+	RouteID     string
+	StatusClass string // "success", "error" or "" for all
+	Start       time.Time
+	End         time.Time
+	Sort        string // created_at, model, provider_id, status, latency_ms, first_token_ms, tokens_per_sec, tokens
+	Order       string // "asc" or "desc"
+	Page        int
+	PageSize    int
+}
+
+// RequestListResult is one page of request logs plus the total match count.
+type RequestListResult struct {
+	Items    []models.RequestLog
+	Total    int
+	Page     int
+	PageSize int
+}
+
+var requestSortColumns = map[string]bool{
+	"created_at":     true,
+	"model":          true,
+	"provider_id":    true,
+	"status":         true,
+	"latency_ms":     true,
+	"first_token_ms": true,
+	"tokens_per_sec": true,
+	"tokens":         true,
+}
+
+func ListRequests(ctx context.Context, params RequestListParams) (RequestListResult, error) {
+	if params.Page < 1 {
+		params.Page = 1
+	}
+	if params.PageSize < 1 {
+		params.PageSize = 50
+	}
+	if params.PageSize > 500 {
+		params.PageSize = 500
 	}
 
-	return query.Get(ctx)
+	base := model.Query[models.RequestLog]()
+	if params.WorkspaceID != "" {
+		base = base.WhereEq("workspace_id", params.WorkspaceID)
+	}
+	if params.Model != "" {
+		base = base.WhereEq("model", params.Model)
+	}
+	if params.ProviderID != "" {
+		base = base.WhereEq("provider_id", params.ProviderID)
+	}
+	if params.RouteID != "" {
+		base = base.WhereEq("route_id", params.RouteID)
+	}
+	switch params.StatusClass {
+	case "success":
+		base = base.Where("status", "<", 400)
+	case "error":
+		base = base.Where("status", ">=", 400)
+	}
+	if !params.Start.IsZero() {
+		base = base.Where("created_at", ">=", params.Start)
+	}
+	if !params.End.IsZero() {
+		base = base.Where("created_at", "<=", params.End)
+	}
+
+	sortColumn := params.Sort
+	if !requestSortColumns[sortColumn] {
+		sortColumn = "created_at"
+	}
+	ascending := params.Order == "asc"
+	ordered := base
+	if ascending {
+		ordered = ordered.OrderBy(sortColumn)
+	} else {
+		ordered = ordered.OrderByDesc(sortColumn)
+	}
+	if sortColumn != "created_at" {
+		ordered = ordered.OrderByDesc("created_at")
+	}
+
+	total, err := base.Count(ctx)
+	if err != nil {
+		return RequestListResult{}, err
+	}
+
+	offset := (params.Page - 1) * params.PageSize
+	items, err := ordered.Limit(params.PageSize).Offset(offset).Get(ctx)
+	if err != nil {
+		return RequestListResult{}, err
+	}
+
+	return RequestListResult{
+		Items:    items,
+		Total:    total,
+		Page:     params.Page,
+		PageSize: params.PageSize,
+	}, nil
 }
 
 func round2(value float64) float64 {

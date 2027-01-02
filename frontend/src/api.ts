@@ -65,6 +65,40 @@ export type ProviderInput = {
   workspaceIds?: string[]
 }
 
+export type RequestSortColumn =
+  | 'created_at'
+  | 'model'
+  | 'provider_id'
+  | 'status'
+  | 'latency_ms'
+  | 'first_token_ms'
+  | 'tokens_per_sec'
+  | 'tokens'
+
+export type RequestListParams = {
+  page: number
+  pageSize: number
+  workspaceId?: string
+  model?: string
+  providerId?: string
+  routeId?: string
+  /** "success" (status < 400) or "error" (status >= 400). */
+  status?: 'success' | 'error'
+  /** RFC 3339 timestamps. */
+  start?: string
+  end?: string
+  sort?: RequestSortColumn
+  order?: 'asc' | 'desc'
+}
+
+/** The paged envelope returned by /api/requests when ?page= is present. */
+export type RequestsPage = {
+  items: RequestLog[]
+  total: number
+  page: number
+  pageSize: number
+}
+
 export type ProviderPatch = {
   name?: string
   baseUrl?: string
@@ -251,6 +285,22 @@ export const api = {
   },
   requests: {
     list: (limit = 100) => call<RequestLog[]>(`/api/requests?limit=${limit}`),
+    page: (params: RequestListParams) => {
+      const query = new URLSearchParams({
+        page: String(params.page),
+        pageSize: String(params.pageSize),
+      })
+      if (params.workspaceId) query.set('workspaceId', params.workspaceId)
+      if (params.model) query.set('model', params.model)
+      if (params.providerId) query.set('providerId', params.providerId)
+      if (params.routeId) query.set('routeId', params.routeId)
+      if (params.status) query.set('status', params.status)
+      if (params.start) query.set('start', params.start)
+      if (params.end) query.set('end', params.end)
+      if (params.sort) query.set('sort', params.sort)
+      if (params.order) query.set('order', params.order)
+      return call<RequestsPage>(`/api/requests?${query.toString()}`)
+    },
   },
   usage: {
     report: (days = 30) => call<UsageReport>(`/api/usage?days=${days}`),
