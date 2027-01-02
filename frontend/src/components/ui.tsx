@@ -6,7 +6,6 @@ import { workspaceLabel } from '@/access'
 import { useStore } from '@/store'
 
 import {
-  ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
   XIcon,
@@ -45,12 +44,10 @@ export function CardHead({
 }
 
 export function PageHeader({
-  eyebrow,
   title,
   sub,
   children,
 }: {
-  eyebrow: string
   title: string
   sub?: string
   children?: ReactNode
@@ -58,7 +55,6 @@ export function PageHeader({
   return (
     <header className="page-head">
       <div>
-        <div className="eyebrow">{eyebrow}</div>
         <h1 className="page-title">{title}</h1>
         {sub ? <p className="page-sub">{sub}</p> : null}
       </div>
@@ -161,7 +157,7 @@ export function Toggle({
 export function WorkspaceChecks({
   value,
   onChange,
-  emptyHint = 'No workspaces yet — create one first.',
+  emptyHint = 'No workspaces yet. Create one first.',
 }: {
   value: string[]
   onChange: (ids: string[]) => void
@@ -266,7 +262,7 @@ export function Donut({
         fill="none"
         strokeWidth={stroke}
         style={{ stroke: color }}
-        strokeLinecap="round"
+        strokeLinecap="butt"
         strokeDasharray={circumference}
         strokeDashoffset={offset}
         transform={`rotate(-90 ${size / 2} ${size / 2})`}
@@ -288,22 +284,11 @@ export function Donut({
   )
 }
 
-function smoothPath(points: [number, number][]): string {
+function linePath(points: [number, number][]): string {
   if (points.length === 0) return ''
-  if (points.length === 1) return `M ${points[0][0]},${points[0][1]}`
-  let d = `M ${points[0][0]},${points[0][1]}`
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i - 1] ?? points[i]
-    const p1 = points[i]
-    const p2 = points[i + 1]
-    const p3 = points[i + 2] ?? p2
-    const c1x = p1[0] + (p2[0] - p0[0]) / 6
-    const c1y = p1[1] + (p2[1] - p0[1]) / 6
-    const c2x = p2[0] - (p3[0] - p1[0]) / 6
-    const c2y = p2[1] - (p3[1] - p1[1]) / 6
-    d += ` C ${c1x},${c1y} ${c2x},${c2y} ${p2[0]},${p2[1]}`
-  }
-  return d
+  return points
+    .map(([x, y], index) => `${index === 0 ? 'M' : 'L'} ${x},${y}`)
+    .join(' ')
 }
 
 export function AreaChart({
@@ -319,8 +304,6 @@ export function AreaChart({
   grid?: boolean
   zero?: boolean
 }) {
-  const rawId = useId()
-  const gradientId = `chart-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const width = 600
   const padY = 8
   const max = Math.max(...data)
@@ -333,7 +316,7 @@ export function AreaChart({
         padY + (1 - (value - min) / range) * (height - padY * 2),
       ] as [number, number],
   )
-  const line = smoothPath(points)
+  const line = linePath(points)
   const area = `${line} L ${width},${height} L 0,${height} Z`
 
   return (
@@ -344,12 +327,6 @@ export function AreaChart({
       style={{ height }}
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" style={{ stopColor: color }} stopOpacity="0.32" />
-          <stop offset="1" style={{ stopColor: color }} stopOpacity="0" />
-        </linearGradient>
-      </defs>
       {grid
         ? [0.2, 0.4, 0.6, 0.8].map((t) => (
             <line
@@ -364,16 +341,14 @@ export function AreaChart({
             />
           ))
         : null}
-      <path d={area} fill={`url(#${gradientId})`} />
+      <path d={area} fill={color} fillOpacity="0.08" />
       <path
         d={line}
         fill="none"
         strokeWidth="2"
         style={{ stroke: color }}
-        strokeLinecap="round"
+        strokeLinecap="butt"
         vectorEffect="non-scaling-stroke"
-        pathLength={1}
-        className="chart-line"
       />
     </svg>
   )
@@ -624,7 +599,6 @@ export function WorkspaceSwitcher() {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="ws-dot" />
         <span className="ws-switch-label">{current?.name ?? 'All workspaces'}</span>
         <ChevronDownIcon size={14} className={`chev${open ? ' is-open' : ''}`} />
       </button>
@@ -668,7 +642,6 @@ export function WorkspaceSwitcher() {
             onClick={() => setOpen(false)}
           >
             <span>Manage workspaces</span>
-            <ArrowRightIcon size={14} />
           </Link>
         </div>
       ) : null}

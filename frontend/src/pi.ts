@@ -250,7 +250,7 @@ export function buildPiConfig(
     $schema: PI_MODELS_SCHEMA,
     providers: {
       [piProviderId(workspace)]: {
-        name: `apets · ${workspace.name}`,
+        name: `apets ${workspace.name}`,
         // Every model in this provider reaches the same workspace base URL.
         // The body's `model` tells the gateway which upstream to use.
         baseUrl: piBaseUrl(workspace, gatewayUrl),

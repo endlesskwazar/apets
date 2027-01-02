@@ -1,22 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 
-import {
-  CheckIcon,
-  MonitorIcon,
-  MoonIcon,
-  SlidersIcon,
-  SunIcon,
-  XIcon,
-} from '@/components/icons'
+import { CheckIcon, SlidersIcon, XIcon } from '@/components/icons'
 
 import { useTheme } from './ThemeProvider'
-import { ACCENTS, ACCENT_ORDER, THEME_MODES, type ThemePreference } from './tokens'
-
-const modeIcon = {
-  system: MonitorIcon,
-  light: SunIcon,
-  dark: MoonIcon,
-} satisfies Record<ThemePreference, typeof SunIcon>
+import { ACCENTS, ACCENT_ORDER, THEME_MODES } from './tokens'
 
 /**
  * Appearance popover: theme mode (system/light/dark) + interchangeable accent.
@@ -79,7 +66,6 @@ export function ThemeMenu() {
           </div>
           <div className="seg" role="radiogroup" aria-labelledby="theme-mode-label">
             {THEME_MODES.map((option) => {
-              const Icon = modeIcon[option.value]
               const active = preference === option.value
               return (
                 <button
@@ -90,7 +76,6 @@ export function ThemeMenu() {
                   className={`seg-item${active ? ' is-active' : ''}`}
                   onClick={() => setPreference(option.value)}
                 >
-                  <Icon size={15} />
                   <span>{option.label}</span>
                 </button>
               )
@@ -111,7 +96,7 @@ export function ThemeMenu() {
                   role="radio"
                   aria-checked={active}
                   aria-label={option.label}
-                  title={`${option.label} · ${option.hint}`}
+                  title={`${option.label}: ${option.hint}`}
                   className={`swatch${active ? ' is-active' : ''}`}
                   style={{ '--swatch': option.swatch } as CSSProperties}
                   onClick={() => setAccent(name)}
@@ -122,7 +107,8 @@ export function ThemeMenu() {
             })}
           </div>
           <p className="theme-pop-hint">
-            <strong>{family.label}</strong> · {family.hint}
+            <strong>{family.label}</strong>
+            <span>{family.hint}</span>
           </p>
         </div>
       ) : null}

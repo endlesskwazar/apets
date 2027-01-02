@@ -1,7 +1,7 @@
 import { MarkerType, type ReactFlowInstance } from '@xyflow/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { Card, CardHead, Pill } from '@/components/ui'
+import { Card, CardHead } from '@/components/ui'
 import type { Model, Provider, RouteLive, SmartRoute, Workspace } from '@/mock'
 
 import {
@@ -372,11 +372,7 @@ function TopologyGraph({
   if (workspaceRoutes.length === 0) {
     return (
       <Card className="topology-card">
-        <CardHead
-          title="Model topology"
-          sub={`${workspace?.name ?? workspaceId} · no routes`}
-          action={<Pill tone="neutral">0 routes</Pill>}
-        />
+        <CardHead title="Model topology" />
         <div className="empty-row">
           No smart routes in this workspace yet. Create a route to see its models here.
         </div>
@@ -387,11 +383,7 @@ function TopologyGraph({
   if (visibleRoutes.length === 0) {
     return (
       <Card className="topology-card">
-        <CardHead
-          title="Model topology"
-          sub={`${workspace?.name ?? workspaceId} · filtered`}
-          action={<Pill tone="neutral">0 routes</Pill>}
-        />
+        <CardHead title="Model topology" />
         <div className="empty-row">No routes or models match this filter.</div>
       </Card>
     )
@@ -399,13 +391,7 @@ function TopologyGraph({
 
   return (
     <Card className="topology-card">
-      <CardHead
-        title="Model topology"
-        sub={`${visibleRoutes.length} of ${workspaceRoutes.length} routes · ${visibleModelIds.size} models · ${
-          workspace?.name ?? workspaceId
-        }`}
-        action={<Pill tone="neutral">{layout.groups.length} providers</Pill>}
-      />
+      <CardHead title="Model topology" />
       <div className="topology-canvas">
         <RouteFlow
           nodes={nodes}

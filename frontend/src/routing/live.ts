@@ -56,10 +56,10 @@ export function targetTraffic(
   return live?.targets?.[modelId] ?? ZERO_TRAFFIC
 }
 
-/** "3 served · 2 provider errors" */
+/** "3 served, 2 provider errors" */
 export function trafficLabel(traffic: RouteTargetLive): string {
   const errors = `${traffic.errors} provider error${traffic.errors === 1 ? '' : 's'}`
-  return `${traffic.served} served · ${errors}`
+  return `${traffic.served} served, ${errors}`
 }
 
 /** Ticks once per second while enabled, returning the current epoch milliseconds. */

@@ -1,15 +1,13 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 
-import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon } from '@/components/icons'
+import { ChevronLeftIcon, ChevronRightIcon } from '@/components/icons'
 import {
   AreaChart,
   Card,
   CardHead,
   PageHeader,
-  Pill,
   Progress,
-  type Tone,
 } from '@/components/ui'
 import { dayKey, formatCompact, formatMoney } from '@/lib'
 import { useStore } from '@/store'
@@ -81,8 +79,8 @@ function ActivityCalendar() {
   return (
     <Card>
       <CardHead
-        title="Activity"
-        sub={`${total.toLocaleString()} requests · ${monthLabel}`}
+        title="Requests by day"
+        sub={monthLabel}
         action={
           <div className="cal-nav">
             <button
@@ -127,7 +125,7 @@ function ActivityCalendar() {
                   title={
                     future
                       ? date.toLocaleDateString()
-                      : `${count.toLocaleString()} requests · ${date.toLocaleDateString()}`
+                      : `${date.toLocaleDateString()}: ${count.toLocaleString()} requests`
                   }
                 >
                   {date.getDate()}
@@ -177,11 +175,9 @@ function TopModels() {
     <Card>
       <CardHead
         title="Top models"
-        sub="By requests · last 30 days"
         action={
           <Link to="/models" className="link">
             All models
-            <ArrowRightIcon size={13} />
           </Link>
         }
       />
@@ -202,17 +198,14 @@ function TopModels() {
                 color={provider?.color ?? colors.providerFallback}
               />
               <div className="bar-sub">
-                {provider?.name ?? model.providerId}
+                <span>{provider?.name ?? model.providerId}</span>
                 {model.routedRequests24h > 0 ? (
-                  <>
-                    {' · '}
-                    <span
-                      className="bar-via"
-                      title={`${model.routedRequests24h.toLocaleString()} of these requests were served as a target of a smart route`}
-                    >
-                      {model.routedRequests24h.toLocaleString()} via smart routing
-                    </span>
-                  </>
+                  <span
+                    className="bar-via"
+                    title={`${model.routedRequests24h.toLocaleString()} of these requests were served as a target of a smart route`}
+                  >
+                    {model.routedRequests24h.toLocaleString()} via smart routing
+                  </span>
                 ) : null}
               </div>
             </div>
@@ -229,45 +222,34 @@ function Usage() {
 
   const summary = usage?.summary
   const series = usage?.series
-  const latencyTone: Tone = (summary?.avgLatencyMs ?? 0) > 1000 ? 'red' : 'green'
 
   const stats: {
     label: string
     value: string
-    delta: string
-    tone: Tone
     data: number[]
     metric: keyof ThemeColors['chart']
   }[] = [
     {
       label: 'Requests',
       value: (summary?.requests ?? 0).toLocaleString(),
-      delta: '30 days',
-      tone: 'green',
       data: series?.requests ?? [],
       metric: 'requests',
     },
     {
       label: 'Tokens',
       value: formatCompact(summary?.tokens ?? 0),
-      delta: '30 days',
-      tone: 'green',
       data: series?.tokens ?? [],
       metric: 'tokens',
     },
     {
       label: 'Spend',
       value: formatMoney(summary?.spend ?? 0),
-      delta: '30 days',
-      tone: 'green',
       data: series?.spend ?? [],
       metric: 'spend',
     },
     {
       label: 'Avg latency',
       value: `${(summary?.avgLatencyMs ?? 0).toLocaleString()} ms`,
-      delta: '30 days',
-      tone: latencyTone,
       data: series?.latency ?? [],
       metric: 'latency',
     },
@@ -277,8 +259,6 @@ function Usage() {
         summary && summary.avgFirstTokenMs > 0
           ? `${summary.avgFirstTokenMs.toLocaleString()} ms`
           : '—',
-      delta: '30 days',
-      tone: (summary?.avgFirstTokenMs ?? 0) > 1000 ? 'red' : 'green',
       data: series?.firstToken ?? [],
       metric: 'firstToken',
     },
@@ -288,8 +268,6 @@ function Usage() {
         summary && summary.avgTokensPerSec > 0
           ? `${summary.avgTokensPerSec.toFixed(1)} tok/s`
           : '—',
-      delta: '30 days',
-      tone: 'green',
       data: series?.tokensPerSec ?? [],
       metric: 'tokensPerSec',
     },
@@ -297,12 +275,7 @@ function Usage() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Analytics"
-        title="Usage"
-        sub="Requests, tokens and spend across all workspaces."
-      >
-        <Pill tone="neutral">Last 30 days</Pill>
+      <PageHeader title="Usage" sub="All workspaces, last 30 days.">
         <Link to="/usage/requests" className="btn btn-ghost">
           View all requests
         </Link>
@@ -320,7 +293,6 @@ function Usage() {
           <Card className="stat-card" key={stat.label}>
             <div className="stat-top">
               <span>{stat.label}</span>
-              <Pill tone={stat.tone}>{stat.delta}</Pill>
             </div>
             <div className="stat-value">{stat.value}</div>
             <AreaChart
@@ -333,18 +305,7 @@ function Usage() {
       </div>
 
       <Card className="chart-card">
-        <CardHead
-          title="Requests over time"
-          sub="Daily volume · last 30 days"
-          action={
-            <div className="legend">
-              <span>
-                <i style={{ background: colors.chart.requests }} />
-                Requests
-              </span>
-            </div>
-          }
-        />
+        <CardHead title="Daily requests" />
         <AreaChart
           data={series && series.requests.length > 1 ? series.requests : [0, 0]}
           height={188}

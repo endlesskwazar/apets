@@ -1,14 +1,13 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 
-import { PencilIcon, PlusIcon, SearchIcon } from '@/components/icons'
+import { ChevronRightIcon, SearchIcon } from '@/components/icons'
 import {
   Card,
   CardHead,
   Field,
   Modal,
   PageHeader,
-  Pill,
   WorkspaceChecks,
   WorkspacePills,
 } from '@/components/ui'
@@ -69,7 +68,7 @@ const upstreamPrice = (model: UpstreamModel) =>
     model.cachedPrice > 0 ? `${money(model.cachedPrice)} cached` : '',
   ]
     .filter(Boolean)
-    .join(' · ')
+    .join(', ')
 
 function CapabilityChips({ ids, max }: { ids: string[] | undefined; max?: number }) {
   const all = orderedCapabilities(ids)
@@ -296,7 +295,7 @@ function ModelFormModal({
       notify(
         renamed
           ? `${editing.id} renamed to ${patch.id}${
-              routeCount > 0 ? ` · ${routeCount} route${routeCount === 1 ? '' : 's'} repointed` : ''
+              routeCount > 0 ? `, ${routeCount} route${routeCount === 1 ? '' : 's'} repointed` : ''
             }`
           : `${patch.id} updated`,
       )
@@ -362,7 +361,7 @@ function ModelFormModal({
     }
     if (!(await removeModel(editing.id))) return
     notify(
-      `${editing.id} removed${routeCount > 0 ? ` · dropped from ${routeCount} route${routeCount === 1 ? '' : 's'}` : ''}`,
+      `${editing.id} removed${routeCount > 0 ? `, dropped from ${routeCount} route${routeCount === 1 ? '' : 's'}` : ''}`,
     )
     onClose()
   }
@@ -374,13 +373,6 @@ function ModelFormModal({
       open={open}
       onClose={onClose}
       title={editing ? `Edit ${editing.name}` : 'Add model'}
-      sub={
-        editing
-          ? 'Changes apply to every workspace using this model. Enablement is per workspace.'
-          : browse
-            ? 'Pick from what the provider reports. Nothing enters the catalog until you select it.'
-            : 'Adds to the shared model catalog. Workspaces can enable it individually.'
-      }
     >
       <form onSubmit={submit}>
         {!editing ? (
@@ -415,7 +407,7 @@ function ModelFormModal({
             editing
               ? 'Moving the model enables the new provider in workspaces where the model is already on.'
               : browse
-                ? 'Models are read from this provider’s own /models endpoint.'
+                ? 'Reads this provider’s /models endpoint.'
                 : undefined
           }
         >
@@ -451,13 +443,6 @@ function ModelFormModal({
             </div>
 
             {catalogError ? <p className="picker-error">{catalogError}</p> : null}
-
-            {catalog === null && !loadingCatalog && !catalogError ? (
-              <p className="field-hint">
-                Reads the provider’s model list with the stored key, so you can add real ids
-                instead of typing them.
-              </p>
-            ) : null}
 
             {catalog !== null && catalog.length === 0 && !catalogError ? (
               <p className="field-hint">The provider returned no models.</p>
@@ -541,11 +526,7 @@ function ModelFormModal({
                   ) : null}
                 </div>
 
-                <span className="field-hint">
-                  {pickedModels.length} selected · {catalog.length} available ·{' '}
-                  {catalog.filter((item) => existingIds.has(item.id)).length} already in the
-                  catalog
-                </span>
+                <span className="field-hint">{pickedModels.length} selected</span>
               </>
             ) : null}
           </div>
@@ -558,7 +539,7 @@ function ModelFormModal({
                   ? 'A model with this id already exists in the catalog.'
                   : editing
                     ? 'Renaming rewrites workspace enablement and every route chain using it.'
-                    : 'The id clients send upstream, e.g. gpt-4o-mini.'
+                    : 'The id clients send upstream.'
               }
             >
               <input
@@ -571,7 +552,7 @@ function ModelFormModal({
               />
             </Field>
 
-            <Field label="Display name" hint="Optional — defaults to the model id.">
+            <Field label="Display name" hint="Optional. Defaults to the model id.">
               <input
                 className="input"
                 value={name}
@@ -583,31 +564,31 @@ function ModelFormModal({
             <div className="field-row field-row-4">
               <Field label="Context window">
                 <input
-                  className="input mono"
+                  className="input"
                   inputMode="numeric"
                   value={context}
                   onChange={(event) => setContext(event.target.value)}
                 />
               </Field>
-              <Field label="Input · /1M">
+              <Field label="Input / 1M">
                 <input
-                  className="input mono"
+                  className="input"
                   inputMode="decimal"
                   value={inputPrice}
                   onChange={(event) => setInputPrice(event.target.value)}
                 />
               </Field>
-              <Field label="Output · /1M">
+              <Field label="Output / 1M">
                 <input
-                  className="input mono"
+                  className="input"
                   inputMode="decimal"
                   value={outputPrice}
                   onChange={(event) => setOutputPrice(event.target.value)}
                 />
               </Field>
-              <Field label="Cached · /1M">
+              <Field label="Cached / 1M">
                 <input
-                  className="input mono"
+                  className="input"
                   inputMode="decimal"
                   value={cachedPrice}
                   onChange={(event) => setCachedPrice(event.target.value)}
@@ -629,9 +610,6 @@ function ModelFormModal({
                   </button>
                 ))}
               </div>
-              <span className="field-hint">
-                Optional — the provider picker fills these in when it reports them.
-              </span>
             </div>
           </>
         )}
@@ -645,18 +623,13 @@ function ModelFormModal({
               )}
               max={4}
             />
-            <span className="field-hint">
-              Enabled in {enabledInCount} workspace{enabledInCount === 1 ? '' : 's'}. Change this
-              under Workspaces → Manage access.
-            </span>
+            <span className="field-hint">Change this under Workspaces, Manage access.</span>
           </div>
         ) : (
           <div className="field">
             <span className="field-label">Enable in workspaces</span>
             <WorkspaceChecks value={workspaceIds} onChange={setWorkspaceIds} />
-            <span className="field-hint">
-              Optional — you can change this any time under Workspaces → Manage access.
-            </span>
+            <span className="field-hint">Change this later under Workspaces, Manage access.</span>
           </div>
         )}
 
@@ -708,6 +681,7 @@ function Models() {
   const { colors } = useTheme()
   const [query, setQuery] = useState('')
   const [form, setForm] = useState<Model | 'new' | null>(null)
+  const [showAll, setShowAll] = useState(false)
   const navigate = useNavigate()
   const {
     provider: providerParam,
@@ -781,18 +755,11 @@ function Models() {
     return matchesProvider && matchesQuery
   })
 
-  const maxRequests = Math.max(...models.map((model) => model.requests24h), 1)
-  const routingSomewhere = models.filter(
-    (model) => workspacesRoutingModel(workspaces, model).length > 0,
-  ).length
+  const visibleModels = showAll ? filtered : filtered.slice(0, 10)
 
   return (
     <>
-      <PageHeader
-        eyebrow="Configuration"
-        title="Models"
-        sub="One shared model catalog. Edit metadata here; enable providers and all or some of their models per workspace."
-      >
+      <PageHeader title="Models">
         <div className="seg view-toggle" role="tablist" aria-label="Models view">
           <button
             type="button"
@@ -814,7 +781,6 @@ function Models() {
           </button>
         </div>
         <button type="button" className="btn btn-primary" onClick={() => setForm('new')}>
-          <PlusIcon size={15} />
           Add model
         </button>
       </PageHeader>
@@ -888,13 +854,7 @@ function Models() {
         />
       ) : (
       <Card className="table-card">
-        <CardHead
-          title="Model catalog"
-          sub={`${filtered.length} of ${models.length} models · ${routingSomewhere} enabled somewhere${
-            filteredProvider ? ` · filtered to ${filteredProvider.name}` : ''
-          }`}
-          action={<Pill tone="neutral">{providers.length} providers</Pill>}
-        />
+        <CardHead title="Model catalog" />
         <div className="table-scroll">
           <table className="table">
             <thead>
@@ -907,7 +867,7 @@ function Models() {
                 <th className="num hide-sm">Output /1M</th>
                 <th className="num hide-sm">Cached /1M</th>
                 <th className="hide-sm">Enabled in</th>
-                <th className="num hide-sm">Requests · 24h</th>
+                <th className="num hide-sm">Requests (24h)</th>
                 <th className="num" aria-label="Actions" />
               </tr>
             </thead>
@@ -927,19 +887,25 @@ function Models() {
                         </button>
                       </>
                     ) : (
-                      'No models match this filter.'
+                      'No models match this filter. Change the search or provider filter.'
                     )}
                   </td>
                 </tr>
               ) : (
-                filtered.map((model) => {
+                visibleModels.map((model) => {
                   const provider = providerById.get(model.providerId)
                   const enabledIn = workspacesRoutingModel(workspaces, model)
                   return (
                     <tr key={model.id}>
                       <td>
-                        <div className="entity-name">{model.name}</div>
-                        <div className="entity-sub mono">{model.id}</div>
+                        <button
+                          type="button"
+                          className="model-open"
+                          onClick={() => setForm(model)}
+                        >
+                          <span className="entity-name">{model.name}</span>
+                          <span className="entity-sub mono">{model.id}</span>
+                        </button>
                       </td>
                       <td>
                         <span className="provider-inline">
@@ -974,24 +940,16 @@ function Models() {
                               </span>
                             ) : null}
                           </div>
-                          <span className="mini-bar">
-                            <span
-                              style={{
-                                width: `${(model.requests24h / maxRequests) * 100}%`,
-                                background: provider?.color ?? colors.providerFallback,
-                              }}
-                            />
-                          </span>
                         </div>
                       </td>
                       <td className="num">
                         <button
                           type="button"
-                          className="icon-btn"
+                          className="icon-btn row-action"
                           aria-label={`Edit ${model.name}`}
                           onClick={() => setForm(model)}
                         >
-                          <PencilIcon size={14} />
+                          <ChevronRightIcon size={14} />
                         </button>
                       </td>
                     </tr>
@@ -1001,6 +959,17 @@ function Models() {
             </tbody>
           </table>
         </div>
+        {filtered.length > 10 ? (
+          <div className="show-more-row">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setShowAll((value) => !value)}
+            >
+              {showAll ? 'Show fewer' : `Show ${filtered.length - 10} more`}
+            </button>
+          </div>
+        ) : null}
       </Card>
       )}
 

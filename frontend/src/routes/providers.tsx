@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 
-import { ChevronRightIcon, PencilIcon, PlusIcon } from '@/components/icons'
+import { ChevronRightIcon, PencilIcon } from '@/components/icons'
 import {
   Avatar,
   Card,
@@ -82,7 +82,7 @@ function ProviderFormModal({
     if (editing) {
       const patch = { name: trimmedName, baseUrl: baseUrl.trim(), apiKey: trimmedKey }
       if (!(await updateProvider(editing.id, patch))) return
-      notify(keyReplaced ? `${trimmedName} updated · API key replaced` : `${trimmedName} updated`)
+      notify(keyReplaced ? `${trimmedName} updated, API key replaced` : `${trimmedName} updated`)
       onClose()
       return
     }
@@ -107,11 +107,6 @@ function ProviderFormModal({
       open={open}
       onClose={onClose}
       title={editing ? `Edit ${editing.name}` : 'Add provider'}
-      sub={
-        editing
-          ? 'Changes apply everywhere this provider is enabled. Workspace access is per workspace.'
-          : 'Adds to the shared catalog. The API key and base URL are global; each workspace decides whether it may route here.'
-      }
     >
       <form onSubmit={submit}>
         <Field label="Name">
@@ -146,7 +141,7 @@ function ProviderFormModal({
           hint={
             editing
               ? `Stored encrypted. Leave blank to keep the current key (${editing.keyMasked}).`
-              : 'Stored encrypted. Only used for upstream requests.'
+              : 'Stored encrypted.'
           }
         >
           <input
@@ -154,7 +149,7 @@ function ProviderFormModal({
             type="password"
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
-            placeholder={editing ? 'Leave blank to keep current key' : 'sk-…'}
+            placeholder={editing ? undefined : 'sk-…'}
             autoComplete="off"
             spellCheck={false}
           />
@@ -164,18 +159,13 @@ function ProviderFormModal({
           <div className="field">
             <span className="field-label">Workspace enablement</span>
             <WorkspacePills workspaces={enabledIn} max={4} />
-            <span className="field-hint">
-              Enabled in {enabledIn.length} workspace{enabledIn.length === 1 ? '' : 's'}. Change
-              this under Workspaces → Manage access.
-            </span>
+            <span className="field-hint">Change this under Workspaces, Manage access.</span>
           </div>
         ) : (
           <div className="field">
             <span className="field-label">Enable in workspaces</span>
             <WorkspaceChecks value={workspaceIds} onChange={setWorkspaceIds} />
-            <span className="field-hint">
-              Optional — you can change this any time under Workspaces → Manage access.
-            </span>
+            <span className="field-hint">Change this later under Workspaces, Manage access.</span>
           </div>
         )}
 
@@ -195,28 +185,19 @@ function ProviderFormModal({
 function Providers() {
   const { providers, models, workspaces } = useStore()
   const [form, setForm] = useState<Provider | 'new' | null>(null)
-  const enabledSomewhere = providers.filter(
-    (provider) => workspacesWithProvider(workspaces, provider.id).length > 0,
-  ).length
+  const [showAll, setShowAll] = useState(false)
+  const visibleProviders = showAll ? providers : providers.slice(0, 10)
 
   return (
     <>
-      <PageHeader
-        eyebrow="Integrations"
-        title="Providers"
-        sub="One shared catalog of upstream APIs. Enable it per workspace; routes never live here."
-      >
+      <PageHeader title="Providers">
         <button type="button" className="btn btn-primary" onClick={() => setForm('new')}>
-          <PlusIcon size={15} />
           Add provider
         </button>
       </PageHeader>
 
       <Card className="table-card">
-        <CardHead
-          title="Provider catalog"
-          sub={`${providers.length} providers · ${enabledSomewhere} enabled in at least one workspace`}
-        />
+        <CardHead title="Provider catalog" />
         <div className="table-scroll">
           <table className="table providers-table">
             <thead>
@@ -224,7 +205,7 @@ function Providers() {
                 <th>Provider</th>
                 <th className="num hide-sm">Models</th>
                 <th>Enabled in</th>
-                <th className="num hide-sm">Requests · 24h</th>
+                <th className="num hide-sm">Requests (24h)</th>
                 <th className="num hide-sm">Latency</th>
                 <th className="hide-sm">Health</th>
                 <th className="num" aria-label="Actions" />
@@ -234,11 +215,11 @@ function Providers() {
               {providers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="empty-row">
-                    No providers yet — add one to start routing.
+                    No providers yet. Add one to start routing.
                   </td>
                 </tr>
               ) : (
-                providers.map((provider) => {
+                visibleProviders.map((provider) => {
                   const enabledIn = workspacesWithProvider(workspaces, provider.id)
                   return (
                     <tr key={provider.id}>
@@ -313,6 +294,17 @@ function Providers() {
             </tbody>
           </table>
         </div>
+        {providers.length > 10 ? (
+          <div className="show-more-row">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setShowAll((value) => !value)}
+            >
+              {showAll ? 'Show fewer' : `Show ${providers.length - 10} more`}
+            </button>
+          </div>
+        ) : null}
       </Card>
 
       <ProviderFormModal provider={form} onClose={() => setForm(null)} />

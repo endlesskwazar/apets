@@ -1,15 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 
-import {
-  CheckIcon,
-  CopyIcon,
-  GridIcon,
-  KeyIcon,
-  PlusIcon,
-  TerminalIcon,
-  TrashIcon,
-} from '@/components/icons'
+import { CheckIcon } from '@/components/icons'
 import {
   Avatar,
   Card,
@@ -56,17 +48,12 @@ function NewWorkspaceModal({ open, onClose }: { open: boolean; onClose: () => vo
     if (!valid) return
     if (!(await addWorkspace({ name: name.trim(), slug: finalSlug }))) return
     setScope(finalSlug)
-    notify(`Workspace “${name.trim()}” created — enable providers to start routing`)
+    notify(`Workspace “${name.trim()}” created. Enable providers to start routing.`)
     onClose()
   }
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="New workspace"
-      sub="Workspaces isolate keys, budgets and routes behind their own route prefix. Providers and models are shared; each workspace enables what it needs."
-    >
+    <Modal open={open} onClose={onClose} title="New workspace">
       <form onSubmit={submit}>
         <Field label="Name">
           <input
@@ -131,12 +118,7 @@ function AccessModal({ workspace, onClose }: { workspace: Workspace; onClose: ()
   const workspaceRoutes = routes.filter((route) => route.workspaceId === workspace.id)
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`${workspace.name} · access`}
-      sub="Providers and models are shared across the gateway. Turn them on for this workspace only; routes below stay local to it."
-    >
+    <Modal open onClose={onClose} title={`Access for ${workspace.name}`}>
       <div className="access-list">
         {providers.map((provider) => {
           const providerModels = modelsOf(models, provider.id)
@@ -151,11 +133,11 @@ function AccessModal({ workspace, onClose }: { workspace: Workspace; onClose: ()
                 <Avatar label={provider.name.slice(0, 1)} color={provider.color} size={28} />
                 <div className="access-meta">
                   <div className="entity-name">{provider.name}</div>
-                  <div className="entity-sub">
-                    {providerOn
-                      ? `${onModels.length} of ${providerModels.length} models enabled`
-                      : 'Provider off for this workspace'}
-                  </div>
+                  {providerOn ? (
+                    <div className="entity-sub">
+                      {onModels.length} of {providerModels.length} models enabled
+                    </div>
+                  ) : null}
                 </div>
                 <Toggle
                   checked={providerOn}
@@ -211,7 +193,7 @@ function AccessModal({ workspace, onClose }: { workspace: Workspace; onClose: ()
 
               {providerOn && providerModels.length === 0 ? (
                 <div className="access-empty">
-                  No models in the catalog for this provider yet — add one under Models.
+                  No models in the catalog for this provider yet. Add one under Models.
                 </div>
               ) : null}
             </div>
@@ -257,13 +239,14 @@ function AccessStats({ workspace }: { workspace: Workspace }) {
   return (
     <div className="ws-access">
       <span>
-        <strong>{workspace.enabledProviders.length}</strong> providers
+        <strong>{workspace.enabledProviders.length}</strong> provider
+        {workspace.enabledProviders.length === 1 ? '' : 's'}
       </span>
       <span>
-        <strong>{routedModels.length}</strong> models
+        <strong>{routedModels.length}</strong> model{routedModels.length === 1 ? '' : 's'}
       </span>
       <span>
-        <strong>{routeCount}</strong> routes
+        <strong>{routeCount}</strong> route{routeCount === 1 ? '' : 's'}
       </span>
       <span>
         <strong>{keyCount}</strong> key{keyCount === 1 ? '' : 's'}
@@ -296,7 +279,7 @@ function KeysModal({ workspace, onClose }: { workspace: Workspace; onClose: () =
       await navigator.clipboard.writeText(secret)
       setCopied(true)
     } catch {
-      notify('Could not copy — select the key and copy it by hand', 'error')
+      notify('Could not copy. Select the key and copy it by hand.', 'error')
     }
   }
 
@@ -312,18 +295,12 @@ function KeysModal({ workspace, onClose }: { workspace: Workspace; onClose: () =
   }
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`${workspace.name} · API keys`}
-      sub="Keys authenticate proxy calls and pin them to this workspace, whatever route prefix the client uses. Only a hash is stored — the full key is shown once, at creation."
-    >
+    <Modal open onClose={onClose} title={`API keys for ${workspace.name}`}>
       {secret ? (
         <div className="key-secret">
           <div className="key-secret-head">
-            <span>Copy this key now — it cannot be shown again.</span>
+            <span>Copy this key now. It cannot be shown again.</span>
             <button type="button" className="btn btn-sm" onClick={() => void copySecret()}>
-              {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
@@ -338,15 +315,11 @@ function KeysModal({ workspace, onClose }: { workspace: Workspace; onClose: () =
       <div className="key-list">
         {workspaceKeys.length === 0 ? (
           <div className="key-empty">
-            <KeyIcon size={15} />
-            No keys yet — create one below to start routing traffic to this workspace.
+            No keys yet. Create one below to start routing traffic to this workspace.
           </div>
         ) : (
           workspaceKeys.map((key) => (
             <div className="key-row" key={key.id}>
-              <span className="key-icon">
-                <KeyIcon size={14} />
-              </span>
               <div className="key-main">
                 <div className="key-name">{key.name}</div>
                 <div className="key-meta">
@@ -376,7 +349,6 @@ function KeysModal({ workspace, onClose }: { workspace: Workspace; onClose: () =
                 }}
                 onBlur={() => setConfirming(null)}
               >
-                <TrashIcon size={13} />
                 {confirming === key.id ? 'Revoke?' : 'Revoke'}
               </button>
             </div>
@@ -385,15 +357,16 @@ function KeysModal({ workspace, onClose }: { workspace: Workspace; onClose: () =
       </div>
 
       <form className="key-form" onSubmit={create}>
-        <input
-          className="input"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Key name, e.g. Production app"
-          aria-label="Key name"
-        />
+        <label className="key-form-field">
+          <span className="field-label">Key name</span>
+          <input
+            className="input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Production app"
+          />
+        </label>
         <button type="submit" className="btn btn-primary" disabled={name.trim().length === 0}>
-          <PlusIcon size={14} />
           Create key
         </button>
       </form>
@@ -442,24 +415,19 @@ function PiConfigModal({
     try {
       await navigator.clipboard.writeText(config)
       setCopied(true)
-      notify('pi config copied — merge it into your models.json')
+      notify('Pi config copied. Merge it into your models.json.')
     } catch {
-      notify('Could not copy — select the config and copy it by hand', 'error')
+      notify('Could not copy. Select the config and copy it by hand.', 'error')
     }
   }
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`${workspace.name} · Pi config`}
-      sub="A models.json provider for this workspace, generated from the models and smart routes you have enabled. Copy it into Pi by hand — nothing is written for you."
-    >
+    <Modal open onClose={onClose} title={`Pi config for ${workspace.name}`}>
       <Field
         label="Gateway URL"
         hint={
           gatewayOk
-            ? 'Where Pi reaches this gateway. Change it if you run behind a domain or tunnel.'
+            ? 'The URL Pi uses to reach this gateway.'
             : 'Needs to start with http:// or https://.'
         }
       >
@@ -471,27 +439,29 @@ function PiConfigModal({
             setCopied(false)
           }}
           spellCheck={false}
-          aria-label="Gateway URL"
         />
       </Field>
 
       {listedCount === 0 ? (
         <div className="key-empty">
-          <TerminalIcon size={15} />
-          No chat models or routes are enabled in this workspace yet — turn some on
+          No chat models or routes are enabled in this workspace yet. Turn some on
           under Manage access and the config will fill in.
         </div>
       ) : (
         <div className="pi-code">
           <div className="pi-code-head">
             <span>
-              <code>~/.pi/agent/models.json</code> · {listedCount}{' '}
-              {listedCount === 1 ? 'entry' : 'entries'} · provider{' '}
-              <code>{providerId}</code>
-              {configRoutes.length > 0
-                ? ` · ${configRoutes.length} route${configRoutes.length === 1 ? '' : 's'}`
-                : ''}
-              {skipped > 0 ? ` · ${skipped} non-chat skipped` : ''}
+              <code>~/.pi/agent/models.json</code>
+              <span>{listedCount} {listedCount === 1 ? 'entry' : 'entries'}</span>
+              <span>
+                provider <code>{providerId}</code>
+              </span>
+              {configRoutes.length > 0 ? (
+                <span>
+                  {configRoutes.length} route{configRoutes.length === 1 ? '' : 's'}
+                </span>
+              ) : null}
+              {skipped > 0 ? <span>{skipped} non-chat skipped</span> : null}
             </span>
             <button
               type="button"
@@ -499,7 +469,6 @@ function PiConfigModal({
               onClick={() => void copyConfig()}
               disabled={!gatewayOk}
             >
-              {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
@@ -509,20 +478,15 @@ function PiConfigModal({
 
       <ol className="pi-steps">
         <li>
-          <span>
-            Create a key for this workspace
-            {workspaceKeys.length > 0
-              ? ` (${workspaceKeys.length} already)`
-              : ' — none yet'}.
-          </span>
+          <span>Create a key for this workspace.</span>
           <button type="button" className="btn btn-sm" onClick={onOpenKeys}>
-            <KeyIcon size={13} /> Keys
+            Open keys
           </button>
         </li>
         <li>
           <span>
             Set the key Pi reads: <code>export {PI_API_KEY_ENV}=apk_…</code>. The
-            variable has to exist — Pi drops a provider whose key does not
+            variable has to exist. Pi drops a provider whose key does not
             resolve. Any non-<code>apk_</code> value works locally, because the
             generated <code>baseUrl</code> already pins the workspace.
           </span>
@@ -570,13 +534,8 @@ function Workspaces() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Routing"
-        title="Workspaces"
-        sub="Shared provider + model catalog, enabled per workspace. Keys, budgets and smart routes are scoped to one workspace. Default routes at /v1/… · named workspaces at /{slug}/v1/…"
-      >
+      <PageHeader title="Workspaces">
         <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-          <PlusIcon size={15} />
           New workspace
         </button>
       </PageHeader>
@@ -584,25 +543,21 @@ function Workspaces() {
       {defaultWorkspace ? (
         <Card className="ws-default">
           <div>
-            <div className="ws-badge-row">
-              <span className="ws-badge">Default</span>
-              {scope === defaultWorkspace.id ? (
-                <Pill tone="violet" dot>
-                  Active
-                </Pill>
-              ) : null}
-              {!defaultWorkspace.enabled ? (
-                <Pill tone="red" dot>
-                  Disabled
-                </Pill>
-              ) : null}
-            </div>
+            {scope === defaultWorkspace.id || !defaultWorkspace.enabled ? (
+              <div className="ws-badge-row">
+                {scope === defaultWorkspace.id ? (
+                  <Pill tone="violet" dot>
+                    Active
+                  </Pill>
+                ) : null}
+                {!defaultWorkspace.enabled ? (
+                  <Pill tone="red" dot>
+                    Disabled
+                  </Pill>
+                ) : null}
+              </div>
+            ) : null}
             <h2>Default workspace</h2>
-            <p>
-              Served at the root of your gateway. Requests to <code>/v1/chat/completions</code>{' '}
-              resolve here without a workspace prefix. It shares the provider catalog with every
-              other workspace but keeps its own enablement and routes.
-            </p>
             <div className="ws-default-actions">
               <div className="ws-path">
                 <span className="ws-path-method">POST</span>
@@ -620,7 +575,6 @@ function Workspaces() {
                 className="btn btn-sm"
                 onClick={() => setKeysFor(defaultWorkspace.id)}
               >
-                <KeyIcon size={13} />
                 Keys
               </button>
               <button
@@ -628,7 +582,6 @@ function Workspaces() {
                 className="btn btn-sm"
                 onClick={() => setPiFor(defaultWorkspace.id)}
               >
-                <TerminalIcon size={13} />
                 Pi config
               </button>
               <label className="ws-power">
@@ -650,11 +603,11 @@ function Workspaces() {
             <AccessStats workspace={defaultWorkspace} />
             <div className="ws-default-stats">
               <div>
-                <span>Requests · 24h</span>
+                <span>Requests (24h)</span>
                 <strong>{defaultWorkspace.requests24h.toLocaleString()}</strong>
               </div>
               <div>
-                <span>Spend · month</span>
+                <span>Spend (month)</span>
                 <strong>{formatMoney(defaultWorkspace.spendMonth)}</strong>
               </div>
               <div>
@@ -672,22 +625,23 @@ function Workspaces() {
           return (
             <Card className={`ws-card${active ? ' is-active' : ''}`} key={workspace.id}>
               <div className="ws-card-head">
-                <span className="ws-icon">
-                  <GridIcon size={16} />
-                </span>
                 <div>
                   <div className="ws-name">{workspace.name}</div>
                   <div className="ws-slug">/{workspace.slug}/v1</div>
                 </div>
-                {active ? (
-                  <Pill tone="violet" dot>
-                    Active
-                  </Pill>
-                ) : null}
-                {!workspace.enabled ? (
-                  <Pill tone="red" dot>
-                    Disabled
-                  </Pill>
+                {active || !workspace.enabled ? (
+                  <div className="ws-card-status">
+                    {active ? (
+                      <Pill tone="violet" dot>
+                        Active
+                      </Pill>
+                    ) : null}
+                    {!workspace.enabled ? (
+                      <Pill tone="red" dot>
+                        Disabled
+                      </Pill>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
 
@@ -699,17 +653,16 @@ function Workspaces() {
 
               <div className="ws-stats">
                 <div>
-                  <span>Requests · 24h</span>
+                  <span>Requests (24h)</span>
                   <strong>{workspace.requests24h.toLocaleString()}</strong>
                 </div>
                 <div>
-                  <span>Spend · month</span>
+                  <span>Spend (month)</span>
                   <strong>{formatMoney(workspace.spendMonth)}</strong>
                 </div>
               </div>
 
               <div className="ws-card-foot">
-                <span className="faint">Created {formatDate(workspace.createdAt)}</span>
                 <div className="ws-card-actions">
                   <button
                     type="button"
@@ -723,7 +676,6 @@ function Workspaces() {
                     className="btn btn-sm"
                     onClick={() => setKeysFor(workspace.id)}
                   >
-                    <KeyIcon size={13} />
                     Keys
                   </button>
                   <button
@@ -731,7 +683,6 @@ function Workspaces() {
                     className="btn btn-sm"
                     onClick={() => setPiFor(workspace.id)}
                   >
-                    <TerminalIcon size={13} />
                     Pi config
                   </button>
                   <label className="ws-power">
@@ -751,7 +702,6 @@ function Workspaces() {
         })}
 
         <button type="button" className="ws-add" onClick={() => setCreating(true)}>
-          <PlusIcon size={18} />
           New workspace
         </button>
       </div>

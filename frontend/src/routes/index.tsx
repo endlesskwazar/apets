@@ -1,7 +1,6 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 
-import { ArrowRightIcon, PlusIcon } from '@/components/icons'
 import {
   AreaChart,
   Card,
@@ -26,7 +25,6 @@ function Overview() {
   const [budgetPeriod, setBudgetPeriod] = useState<'monthly' | 'weekly'>('monthly')
 
   const currentWorkspace = scope === 'all' ? null : workspaces.find((w) => w.id === scope)
-  const scopeLabel = currentWorkspace ? currentWorkspace.name : 'All workspaces'
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
   const recent = (scope === 'all' ? requests : requests.filter((r) => r.workspaceId === scope)).slice(
     0,
@@ -35,10 +33,6 @@ function Overview() {
   const scopedProviders = currentWorkspace
     ? providers.filter((provider) => currentWorkspace.enabledProviders.includes(provider.id))
     : providers
-  const scopedProviderCount = currentWorkspace
-    ? scopedProviders.length
-    : providers.filter((provider) => workspacesWithProvider(workspaces, provider.id).length > 0)
-        .length
 
   const summary = usage?.summary
   const requestSeries = usage?.series.requests ?? []
@@ -57,35 +51,22 @@ function Overview() {
   const elapsedDays = now.getDate()
   const projectedSpend = elapsedDays > 0 ? (scopedSpend / elapsedDays) * daysInMonth : 0
 
-  const summaryItems: {
-    label: string
-    value: string
-    sub: string
-    metric: 'requests' | 'tokens' | 'spend' | 'latency' | 'firstToken' | 'tokensPerSec'
-  }[] = [
+  const summaryItems: { label: string; value: string }[] = [
     {
       label: 'Requests',
       value: summary ? summary.requests.toLocaleString() : '—',
-      sub: 'last 30 days',
-      metric: 'requests',
     },
     {
       label: 'Tokens',
       value: summary ? formatCompact(summary.tokens) : '—',
-      sub: 'last 30 days',
-      metric: 'tokens',
     },
     {
       label: 'Spend',
       value: summary ? formatMoney(summary.spend) : '—',
-      sub: 'last 30 days',
-      metric: 'spend',
     },
     {
       label: 'Avg latency',
       value: summary ? `${summary.avgLatencyMs.toLocaleString()} ms` : '—',
-      sub: 'mean · 30 days',
-      metric: 'latency',
     },
     {
       label: 'Time to first token',
@@ -93,8 +74,6 @@ function Overview() {
         summary && summary.avgFirstTokenMs > 0
           ? `${summary.avgFirstTokenMs.toLocaleString()} ms`
           : '—',
-      sub: 'streaming · 30 days',
-      metric: 'firstToken',
     },
     {
       label: 'Throughput',
@@ -102,49 +81,27 @@ function Overview() {
         summary && summary.avgTokensPerSec > 0
           ? `${summary.avgTokensPerSec.toFixed(1)} tok/s`
           : '—',
-      sub: 'generation · 30 days',
-      metric: 'tokensPerSec',
     },
   ]
 
   return (
     <>
-      <PageHeader
-        eyebrow="Welcome!"
-        title="Overview"
-        sub={`${scopeLabel} · last 30 days`}
-      >
+      <PageHeader title="Overview" sub="Last 30 days">
         <WorkspaceSwitcher />
         <Link to="/providers" className="btn btn-primary">
-          <PlusIcon size={15} />
           Add provider
         </Link>
       </PageHeader>
 
       <div className="grid-overview">
         <Card className="usage-card">
-          <CardHead
-            title="Usage"
-            sub="Gateway totals · last 30 days"
-            action={
-              <Pill tone={summary && summary.requests > 0 ? 'green' : 'neutral'} dot>
-                {summary && summary.requests > 0 ? 'Live' : 'No traffic'}
-              </Pill>
-            }
-          />
+          <CardHead title="Usage" />
           <div className="usage-body usage-body-summary">
             <div className="summary-grid">
               {summaryItems.map((item) => (
                 <div className="summary-item" key={item.label}>
                   <span className="summary-label">{item.label}</span>
                   <strong className="summary-value">{item.value}</strong>
-                  <span className="summary-sub">
-                    <i
-                      className="summary-dot"
-                      style={{ background: colors.chart[item.metric] }}
-                    />
-                    {item.sub}
-                  </span>
                 </div>
               ))}
             </div>
@@ -153,9 +110,6 @@ function Overview() {
           <div className="usage-footer">
             <div className="usage-footer-top">
               <span className="card-title">Traffic</span>
-              <span className="usage-footer-value">
-                {(summary?.requests ?? 0).toLocaleString()} requests
-              </span>
             </div>
             <AreaChart
               data={requestSeries.length > 1 ? requestSeries : [0, 0]}
@@ -170,10 +124,7 @@ function Overview() {
           <div className="card budget">
             <div className="budget-top">
               <div>
-                <div className="budget-eyebrow">Monthly budget</div>
-                <div className="budget-period">
-                  {currentWorkspace ? currentWorkspace.name : 'All workspaces'}
-                </div>
+                <div className="budget-eyebrow">Budget</div>
               </div>
               <select
                 className="select-mini"
@@ -190,17 +141,11 @@ function Overview() {
             <div className="budget-value">
               {formatMoney(budgetPeriod === 'weekly' ? scopedSpend / 4.3 : scopedSpend)}
             </div>
-            <div>
-              <div className="budget-bar">
-                <span style={{ width: `${spendPct}%` }} />
-              </div>
-              <div className="budget-foot">
-                <span>
-                  {spendPct.toFixed(0)}% of{' '}
-                  {formatMoney(budgetPeriod === 'weekly' ? scopedBudget / 4.3 : scopedBudget)}
-                </span>
-                <span>{budgetPeriod === 'weekly' ? 'this week' : 'this month'}</span>
-              </div>
+            <div className="budget-foot">
+              <span>
+                {spendPct.toFixed(0)}% of{' '}
+                {formatMoney(budgetPeriod === 'weekly' ? scopedBudget / 4.3 : scopedBudget)}
+              </span>
             </div>
           </div>
 
@@ -228,11 +173,9 @@ function Overview() {
         <Card className="table-card">
           <CardHead
             title="Recent requests"
-            sub="Live traffic across the gateway"
             action={
               <Link to="/usage" className="link">
                 View usage
-                <ArrowRightIcon size={13} />
               </Link>
             }
           />
@@ -263,7 +206,7 @@ function Overview() {
                     return (
                       <tr key={request.id}>
                         <td>
-                          <span className="mono faint">{formatWhen(request.time)}</span>
+                          <span className="faint">{formatWhen(request.time)}</span>
                         </td>
                         <td>{request.model}</td>
                         <td>
@@ -299,21 +242,17 @@ function Overview() {
         <Card>
           <CardHead
             title="Providers"
-            sub={`${scopedProviderCount} of ${providers.length} enabled ${
-              currentWorkspace ? `in ${currentWorkspace.name}` : 'in any workspace'
-            }`}
             action={
               <Link to="/workspaces" className="link">
-                Manage
-                <ArrowRightIcon size={13} />
+                Manage workspaces
               </Link>
             }
           />
           <div className="provider-list">
             {scopedProviders.length === 0 ? (
               <div className="empty-row">
-                No providers enabled in this workspace yet. Enable them under Workspaces →
-                Manage access.
+                No providers enabled in this workspace yet. Enable them in Workspaces,
+                under Manage access.
               </div>
             ) : null}
             {scopedProviders.slice(0, 5).map((provider) => {
@@ -330,7 +269,7 @@ function Overview() {
                   <div className="provider-meta">
                     <div className="provider-name">{provider.name}</div>
                     <div className="provider-sub">
-                      {provider.requests24h.toLocaleString()} req · 24h
+                      {provider.requests24h.toLocaleString()} requests in 24h
                     </div>
                   </div>
                   <Pill tone={healthTone(provider.health)} dot>

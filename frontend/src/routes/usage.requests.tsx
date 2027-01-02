@@ -7,10 +7,14 @@ import { useStore } from '@/store'
 import { useTheme } from '@/theme'
 import {
   useRequestsPage,
+  validateRequestsSearch,
   type RequestSort,
 } from '@/useRequestsPage'
 
-export const Route = createFileRoute('/usage/requests')({ component: RequestsListPage })
+export const Route = createFileRoute('/usage/requests')({
+  validateSearch: validateRequestsSearch,
+  component: RequestsListPage,
+})
 
 const PAGE_SIZES = [25, 50, 100, 250] as const
 
@@ -103,22 +107,11 @@ function RequestsListPage() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Analytics"
-        title="Requests"
-        sub="Every proxied call, paginated and filterable."
-      >
-        <Pill tone="neutral">{(data?.total ?? 0).toLocaleString()} total</Pill>
-      </PageHeader>
+      <PageHeader title="Requests" />
 
       <Card className="requests-card">
         <CardHead
           title="Request log"
-          sub={
-            data
-              ? `${(data.total).toLocaleString()} matching · page ${page} of ${totalPages}`
-              : 'Loading…'
-          }
           action={
             hasFilters ? (
               <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
@@ -248,15 +241,21 @@ function RequestsListPage() {
                   </td>
                 </tr>
               ) : loading && !data ? (
-                <tr>
-                  <td colSpan={9} className="empty-row">
-                    Loading requests…
-                  </td>
-                </tr>
+                Array.from({ length: 7 }, (_, row) => (
+                  <tr key={`skeleton-${row}`} className="skeleton-row" aria-hidden="true">
+                    {Array.from({ length: 9 }, (_, cell) => (
+                      <td key={cell}>
+                        <span className="skeleton-bar" />
+                      </td>
+                    ))}
+                  </tr>
+                ))
               ) : !data || data.items.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="empty-row">
-                    No requests match the current filters.
+                    {hasFilters
+                      ? 'No requests match the current filters.'
+                      : 'No requests recorded yet.'}
                   </td>
                 </tr>
               ) : (
@@ -266,7 +265,7 @@ function RequestsListPage() {
                   return (
                     <tr key={request.id}>
                       <td>
-                        <span className="mono faint">{formatWhen(request.time)}</span>
+                        <span className="faint">{formatWhen(request.time)}</span>
                       </td>
                       <td>{request.model}</td>
                       <td>

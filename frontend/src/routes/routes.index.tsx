@@ -1,12 +1,16 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 
-import { ArrowRightIcon, CopyIcon, PencilIcon, PlusIcon, TrashIcon } from '@/components/icons'
+import {
+  ArrowRightIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  TrashIcon,
+} from '@/components/icons'
 import {
   Card,
   CardHead,
   PageHeader,
-  Pill,
   Toggle,
 } from '@/components/ui'
 import { capabilityLabel } from '@/capabilities'
@@ -45,11 +49,13 @@ function SmartRouting() {
     notify,
   } = useStore()
   const navigate = useNavigate()
+  const [showAll, setShowAll] = useState(false)
   const modelById = new Map(models.map((model) => [model.id, model]))
   const providerById = new Map(providers.map((provider) => [provider.id, provider]))
   const workspaceById = new Map(workspaces.map((workspace) => [workspace.id, workspace]))
 
   const visible = scope === 'all' ? routes : routes.filter((route) => route.workspaceId === scope)
+  const visibleRoutes = showAll ? visible : visible.slice(0, 10)
 
   async function copySnippet() {
     try {
@@ -62,17 +68,12 @@ function SmartRouting() {
 
   return (
     <LiveClockProvider>
-      <PageHeader
-        eyebrow="Routing"
-        title="Smart routing"
-        sub="Named chains of models, per workspace. Clients keep sending one name; the gateway fails over, applies rules and parks targets that just failed."
-      >
+      <PageHeader title="Smart routing">
         <button
           type="button"
           className="btn btn-primary"
           onClick={() => void navigate({ to: '/routes/new' })}
         >
-          <PlusIcon size={15} />
           New route
         </button>
       </PageHeader>
@@ -130,19 +131,14 @@ function SmartRouting() {
       </div>
 
       <Card>
-        <CardHead
-          title="Routes"
-          sub={`${visible.length} of ${routes.length} routes · ${
-            scope === 'all' ? 'all workspaces' : workspaceById.get(scope)?.name
-          }`}
-        />
+        <CardHead title="Routes" />
         <div className="route-list">
           {visible.length === 0 ? (
             <div className="empty-row">
-              No routes in this workspace yet. Create one, or switch the filter above.
+              No routes in this workspace yet. Create a route or switch the workspace filter.
             </div>
           ) : null}
-          {visible.map((route) => {
+          {visibleRoutes.map((route) => {
             const workspace = workspaceById.get(route.workspaceId)
             const rules = route.rules
             const live = routeLive[route.id]
@@ -156,18 +152,29 @@ function SmartRouting() {
             return (
               <div className={`route-row${route.enabled ? '' : ' is-disabled'}`} key={route.id}>
                 <div className="route-head">
-                  <span className="route-name">{route.name}</span>
-                  <Pill tone="neutral">{workspace?.isDefault ? 'Default' : workspace?.name}</Pill>
-                  <Pill tone={route.strategy === 'round_robin' ? 'violet' : 'blue'}>
-                    {strategyLabel(route.strategy)}
-                  </Pill>
+                  <button
+                    type="button"
+                    className="route-name route-open"
+                    aria-label={`Edit route ${route.name}`}
+                    onClick={() =>
+                      void navigate({ to: '/routes/$routeId', params: { routeId: route.id } })
+                    }
+                  >
+                    {route.name}
+                  </button>
+                  <span className="route-workspace">
+                    {workspace?.isDefault ? 'Default' : workspace?.name}
+                  </span>
+                  <span className="route-strategy">{strategyLabel(route.strategy)}</span>
                   {roundRobinNext ? (
                     <RoundRobinBadge
                       next={roundRobinNext}
                       label={modelById.get(roundRobinNext)?.name ?? roundRobinNext}
                     />
                   ) : null}
-                  <span className="route-req">{route.requests24h.toLocaleString()} req · 24h</span>
+                  <span className="route-req">
+                    {route.requests24h.toLocaleString()} requests in 24h
+                  </span>
                   <Toggle
                     checked={route.enabled}
                     onChange={() => void toggleRoute(route.id)}
@@ -175,15 +182,17 @@ function SmartRouting() {
                   />
                   <button
                     type="button"
-                    className="icon-btn"
+                    className="icon-btn route-edit"
                     aria-label={`Edit route ${route.name}`}
-                    onClick={() => void navigate({ to: '/routes/$routeId', params: { routeId: route.id } })}
+                    onClick={() =>
+                      void navigate({ to: '/routes/$routeId', params: { routeId: route.id } })
+                    }
                   >
-                    <PencilIcon size={15} />
+                    <ChevronRightIcon size={15} />
                   </button>
                   <button
                     type="button"
-                    className="icon-btn is-danger"
+                    className="icon-btn is-danger route-delete"
                     aria-label={`Delete route ${route.name}`}
                     onClick={async () => {
                       if (await removeRoute(route.id)) {
@@ -272,6 +281,17 @@ function SmartRouting() {
             )
           })}
         </div>
+        {visible.length > 10 ? (
+          <div className="show-more-row">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setShowAll((value) => !value)}
+            >
+              {showAll ? 'Show fewer' : `Show ${visible.length - 10} more`}
+            </button>
+          </div>
+        ) : null}
       </Card>
     </LiveClockProvider>
   )

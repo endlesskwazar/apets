@@ -36,7 +36,6 @@ export function RouteNode({ data, selected }: NodeProps<RouteNodeType>) {
     >
       <Handle type="source" position={Position.Right} className="routing-handle" />
       <div className="route-node-head">
-        <span className="node-kicker">Route</span>
         <span className="route-node-name mono">{data.name || 'Untitled route'}</span>
         {data.onAddTarget ? (
           <button
@@ -56,25 +55,15 @@ export function RouteNode({ data, selected }: NodeProps<RouteNodeType>) {
       {hasConfigSummary ? (
         <div className="route-node-summary">
           <span>{strategyLabel(data.strategy)}</span>
-          <span>·</span>
           <span>{cooldownSummary}</span>
-          <span>·</span>
           <span>
             {targets.length}/{data.targetLimit ?? 0} targets
           </span>
         </div>
       ) : (
         <div className="route-node-meta">
-          {data.workspaceName ? (
-            <span className="routing-pill">{data.workspaceName}</span>
-          ) : null}
-          <span
-            className={`routing-pill ${
-              data.strategy === 'round_robin' ? 'is-violet' : 'is-blue'
-            }`}
-          >
-            {strategyLabel(data.strategy)}
-          </span>
+          {data.workspaceName ? <span>{data.workspaceName}</span> : null}
+          <span>{strategyLabel(data.strategy)}</span>
           {data.enabled === false ? (
             <span className="routing-pill is-muted">disabled</span>
           ) : null}
@@ -123,7 +112,7 @@ export function RouteNode({ data, selected }: NodeProps<RouteNodeType>) {
           className="node-open-btn nodrag nopan"
           onClick={data.onOpen}
         >
-          Open
+          Edit route
         </button>
       ) : null}
     </div>

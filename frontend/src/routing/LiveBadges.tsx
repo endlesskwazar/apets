@@ -23,7 +23,7 @@ export function CooldownBadge({
       className="live-badge is-cooling"
       title={`Cooling until ${new Date(expiresAt).toLocaleTimeString()}`}
     >
-      cooling{label ? ` ${label}` : ''} · {formatCountdown(remaining)}
+      cooling{label ? ` ${label}` : ''} ({formatCountdown(remaining)})
     </span>
   )
 }

@@ -18,7 +18,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   PencilIcon,
-  PlusIcon,
   SearchIcon,
   XIcon,
 } from '@/components/icons'
@@ -539,9 +538,17 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
   if (routeId && status === 'loading' && !editing) {
     return (
       <>
-        <PageHeader eyebrow="Routing" title="Loading route…" />
+        <PageHeader title="Loading route…" />
         <Card>
-          <div className="empty-row">Loading the route from the gateway…</div>
+          <div className="skeleton-block skeleton-table">
+            {Array.from({ length: 4 }, (_, index) => (
+              <div className="skeleton-line" key={index}>
+                <span className="skeleton-bar" />
+                <span className="skeleton-bar" />
+                <span className="skeleton-bar" />
+              </div>
+            ))}
+          </div>
         </Card>
       </>
     )
@@ -551,7 +558,6 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
     return (
       <>
         <PageHeader
-          eyebrow="Routing"
           title="Route not found"
           sub="The route may have been removed in another tab."
         >
@@ -563,9 +569,6 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
             Back to smart routing
           </button>
         </PageHeader>
-        <Card>
-          <div className="empty-row">This route no longer exists.</div>
-        </Card>
       </>
     )
   }
@@ -637,10 +640,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
               ) : null}
             </div>
             {editing ? (
-              <span
-                className="builder-workspace-badge"
-                title="A route cannot move between workspaces."
-              >
+              <span className="builder-workspace-badge">
                 <span className="builder-workspace-label">Workspace</span>
                 <span>{workspace?.name ?? draft.workspaceId}</span>
                 <InfoTip label="About route workspace">
@@ -818,12 +818,12 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
             <div className="builder-setting-label">
               <label htmlFor="builder-min-context">Minimum context</label>
               <InfoTip label="About minimum context">
-                0 = no minimum · k/m allowed, e.g. 32k.
+                0 means no minimum. k/m suffix allowed, e.g. 32k.
               </InfoTip>
             </div>
             <input
               id="builder-min-context"
-              className="input mono builder-setting-input"
+              className="input builder-setting-input"
               inputMode="numeric"
               placeholder="0"
               value={draft.minContext}
@@ -844,14 +844,14 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
 
           <div className="builder-setting">
             <div className="builder-setting-label">
-              <label htmlFor="builder-cooldown">Cooldown · seconds</label>
+              <label htmlFor="builder-cooldown">Cooldown (seconds)</label>
               <InfoTip label="About cooldown">
                 Skip a target that just failed for this many seconds.
               </InfoTip>
             </div>
             <input
               id="builder-cooldown"
-              className="input mono builder-setting-input"
+              className="input builder-setting-input"
               inputMode="numeric"
               placeholder="60"
               value={draft.cooldown}
@@ -897,7 +897,6 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                 aria-expanded={pickerOpen}
                 aria-controls={pickerId}
               >
-                <PlusIcon size={14} />
                 Add target
                 <kbd className="builder-kbd">{shortcutLabel}</kbd>
               </button>
@@ -910,7 +909,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                 <span className="builder-canvas-hint">
                   <InfoTip label="About route-only targets">
                     Targets marked route-only are not enabled in this workspace, so
-                    clients cannot call them directly — the route still reaches them.
+                    clients cannot call them directly. The route still reaches them.
                   </InfoTip>
                   route-only targets
                 </span>
@@ -954,9 +953,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
             {draft.targets.length === 0 ? (
               <div className="builder-canvas-empty" aria-hidden="true">
                 <div className="builder-canvas-empty-card">
-                  <PlusIcon size={18} />
                   <span>No targets yet</span>
-                  <small>Use Add target or press {shortcutLabel} to add a model.</small>
                 </div>
               </div>
             ) : null}
@@ -1053,8 +1050,8 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                           <span className="palette-item-id mono">{model.id}</span>
                         ) : null}
                         <span className="palette-item-meta">
-                          {provider?.name ?? model.providerId}
-                          {!exposed ? ' · route-only' : ''}
+                          <span>{provider?.name ?? model.providerId}</span>
+                          {!exposed ? <span>route-only</span> : null}
                         </span>
                       </div>
                       <button
@@ -1068,9 +1065,6 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                     </div>
                   )
                 })}
-              </div>
-              <div className="model-picker-foot">
-                Press Enter to add the first match · Esc to close
               </div>
             </Popover>
 
@@ -1193,7 +1187,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                       </div>
                       <input
                         id="builder-context-cap"
-                        className="input mono"
+                        className="input"
                         inputMode="numeric"
                         value={draft.targetContexts[selectedTargetId] ?? ''}
                         placeholder={
@@ -1239,7 +1233,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                       </div>
                       <input
                         id="builder-cooldown-override"
-                        className="input mono"
+                        className="input"
                         inputMode="numeric"
                         value={draft.targetCooldowns[selectedTargetId] ?? ''}
                         placeholder={
@@ -1280,7 +1274,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                         disabled={selectedIndex <= 0}
                         onClick={() => moveTarget(selectedIndex, -1)}
                       >
-                        ↑ Move up
+                        Move up
                       </button>
                       <button
                         type="button"
@@ -1288,7 +1282,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                         disabled={selectedIndex >= draft.targets.length - 1}
                         onClick={() => moveTarget(selectedIndex, 1)}
                       >
-                        ↓ Move down
+                        Move down
                       </button>
                       <button
                         type="button"
@@ -1309,9 +1303,7 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
                         {draft.targets.length} of {MAX_ROUTE_TARGETS} targets
                       </span>
                     </div>
-                    <p className="field-hint">
-                      Select a target node to edit its context cap, priority or remove it.
-                    </p>
+                    <p className="field-hint">Select a target to edit it.</p>
                   </div>
                 )}
               </aside>
@@ -1319,14 +1311,9 @@ export function RouteBuilderPage({ routeId }: { routeId?: string }) {
           </div>
           <div className="builder-canvas-foot">
             <span>
-              {draft.targets.length} of {MAX_ROUTE_TARGETS} targets ·{' '}
-              {atTargetLimit
-                ? 'target limit reached'
-                : 'drag target nodes to reorder priority'}
+              {draft.targets.length} of {MAX_ROUTE_TARGETS} targets
             </span>
-            {draft.targets.length === 0 ? (
-              <span>Add a target to start building the chain.</span>
-            ) : null}
+            {atTargetLimit ? <span>Target limit reached</span> : null}
           </div>
         </section>
       </form>

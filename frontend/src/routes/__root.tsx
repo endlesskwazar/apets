@@ -20,7 +20,7 @@ export const Route = createRootRoute({ component: RootLayout })
 
 const nav = [
   { to: '/', label: 'Overview', icon: HomeIcon },
-  { label: 'Usage', icon: ActivityIcon, to: '/usage' },
+  { label: 'Analytics', icon: ActivityIcon, to: '/usage' },
   { to: '/providers', label: 'Providers', icon: ServerIcon },
   { to: '/models', label: 'Models', icon: LayersIcon },
   { to: '/routes', label: 'Smart routing', icon: BoltIcon },
@@ -148,11 +148,11 @@ function Rail({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => voi
                     className="rail-link"
                     activeOptions={{ exact: true }}
                     activeProps={{ className: 'rail-link active' }}
-                    data-label="Analytics"
-                    aria-label="Analytics"
+                    data-label="Usage"
+                    aria-label="Usage"
                   >
                     <ActivityIcon size={19} />
-                    <span className="rail-label">Analytics</span>
+                    <span className="rail-label">Usage</span>
                   </Link>
                   <Link
                     to="/usage/requests"
@@ -192,27 +192,56 @@ function ApiBanner() {
   )
 }
 
-function RootLayout() {
+function PageSkeleton() {
+  return (
+    <div className="page-skeleton" aria-busy="true" aria-label="Loading">
+      <div className="skeleton-bar skeleton-title" />
+      <div className="skeleton-grid">
+        <div className="skeleton-block skeleton-panel" />
+        <div className="skeleton-block skeleton-panel" />
+      </div>
+      <div className="skeleton-block skeleton-table">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div className="skeleton-line" key={index}>
+            <span className="skeleton-bar" />
+            <span className="skeleton-bar" />
+            <span className="skeleton-bar" />
+            <span className="skeleton-bar" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function AppShell() {
+  const { status } = useStore()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const builderActive = /^\/routes\/[^/]+\/?$/.test(pathname)
   const { collapsed, toggle } = useRailCollapsed()
 
   return (
+    <div
+      className={`app${collapsed ? ' rail-collapsed' : ''}${
+        builderActive ? ' builder-mode' : ''
+      }`}
+    >
+      <Rail collapsed={collapsed} onToggle={toggle} />
+      <main className="main">
+        <div className={`page${builderActive ? ' page-builder' : ''}`}>
+          <ApiBanner />
+          {status === 'loading' ? <PageSkeleton /> : <Outlet />}
+        </div>
+      </main>
+      <Toast />
+    </div>
+  )
+}
+
+function RootLayout() {
+  return (
     <StoreProvider>
-      <div
-        className={`app${collapsed ? ' rail-collapsed' : ''}${
-          builderActive ? ' builder-mode' : ''
-        }`}
-      >
-        <Rail collapsed={collapsed} onToggle={toggle} />
-        <main className="main">
-          <div className={`page${builderActive ? ' page-builder' : ''}`}>
-            <ApiBanner />
-            <Outlet />
-          </div>
-        </main>
-        <Toast />
-      </div>
+      <AppShell />
     </StoreProvider>
   )
 }
